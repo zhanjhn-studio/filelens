@@ -1,0 +1,9 @@
+{"time": "2026-12-04T22:00:00+08:00", "level": "info", "event": "open", "ms": 12}
+{"time": "2026-12-04T22:01:00+08:00", "level": "info", "event": "render", "ms": 19}
+{"time": "2026-12-04T22:02:00+08:00", "level": "warn", "event": "cache-miss", "ms": 26}
+{"time": "2026-12-04T22:03:00+08:00", "level": "error", "event": "retry", "ms": 33}
+{"time": "2026-12-04T22:04:00+08:00", "level": "info", "event": "open", "ms": 40}
+{"time": "2026-12-04T22:05:00+08:00", "level": "info", "event": "render", "ms": 47}
+{"time": "2026-12-04T22:06:00+08:00", "level": "warn", "event": "cache-miss", "ms": 54}
+{"time": "2026-12-04T22:07:00+08:00", "level": "error", "event": "retry", "ms": 61}
+{"time": "2026-12-04T22:08:00+08:00", "level": "info", "event": "open", "ms": 68}

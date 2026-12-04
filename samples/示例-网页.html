@@ -1,0 +1,21 @@
+<!doctype html>
+<html lang="zh-CN"><head><meta charset="utf-8"><title>本地网页样张</title>
+<style>
+  body { margin: 0; background: #f7f3e8; color: #223026; font-family: "Microsoft YaHei", sans-serif; }
+  .wrap { max-width: 760px; margin: 0 auto; padding: 52px 34px 70px; }
+  .eyebrow { color: #6b7d55; font-size: 12px; letter-spacing: .16em; }
+  h1 { font-family: Georgia, "Songti SC", serif; font-size: 46px; margin: 12px 0 18px; line-height: 1.12; }
+  p { line-height: 1.9; color: #525d4d; }
+  .hero { width: 100%; border-radius: 8px; margin: 22px 0; }
+  .card { padding: 20px 24px; background: #fffdf6; border: 1px solid #ded8c8; border-radius: 10px; }
+  code { background: #ece8dc; padding: 2px 5px; border-radius: 4px; }
+</style></head>
+<body><div class="wrap">
+  <div class="eyebrow">A SMALL LOCAL WEB PAGE</div>
+  <h1>网页也是一种<br>可以阅读的文件。</h1>
+  <img class="hero" src="示例-图片素材.png" alt="本地图片素材">
+  <p>这个页面由 FileLens 在隔离的 Shadow DOM 中渲染。脚本、表单和远程追踪资源不会运行。</p>
+  <div class="card"><strong>它引用了同目录下的图片</strong><p>相对路径会被安全地解析到本机只读文件接口，而不是通过互联网。</p></div>
+</div>
+<script>document.body.innerHTML = 'SCRIPT RAN';</script>
+</body></html>

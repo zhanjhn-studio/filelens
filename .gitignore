@@ -1,0 +1,10 @@
+﻿.cache/
+__pycache__/
+*.pyc
+
+build/
+dist/
+*.spec.bak
+
+hello.exe
+dist2/
