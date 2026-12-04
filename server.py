@@ -2068,6 +2068,221 @@ def choose_port(preferred: int) -> int:
     raise SystemExit("没有可用的本地端口（8765-8804）。")
 
 
+OPEN_WITH_MODES = {
+    "image", "svg", "video", "audio", "pdf", "code", "text", "xml", "json",
+    "jsonl", "markdown", "html", "subtitle", "docx", "spreadsheet", "slides",
+    "rtf", "odt", "odp", "archive", "epub", "email", "font", "database",
+    "sqlite", "legacy", "model",
+}
+OPEN_WITH_PROG_ID = "FileLens.File"
+OPEN_WITH_APP_NAME = "FileLens.exe"
+
+
+def open_with_extensions() -> list[str]:
+    extensions = {
+        ext for ext, (_, mode, _) in TYPE_MAP.items()
+        if mode in OPEN_WITH_MODES
+    }
+    return sorted(extensions)
+
+
+def open_with_command() -> str:
+    """Return the shell command that receives the selected file as %1."""
+    if IS_FROZEN:
+        return f'"{Path(sys.executable).resolve()}" "%1"'
+    return f'"{Path(sys.executable).resolve()}" "{Path(__file__).resolve()}" "%1"'
+
+
+def _winreg_module():
+    if os.name != "nt":
+        raise RuntimeError("打开方式注册仅支持 Windows。")
+    import winreg  # type: ignore
+    return winreg
+
+
+def _open_with_list_path(ext: str) -> str:
+    return (
+        "Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\FileExts"
+        f"\\.{ext}\\OpenWithList"
+    )
+
+
+def _add_open_with_list(winreg, ext: str) -> None:
+    path = _open_with_list_path(ext)
+    try:
+        with winreg.CreateKey(winreg.HKEY_CURRENT_USER, path) as key:
+            names = []
+            index = 0
+            while True:
+                try:
+                    name, value, _ = winreg.EnumValue(key, index)
+                except OSError:
+                    break
+                names.append((name, value))
+                index += 1
+            if any(name != "MRUList" and value == OPEN_WITH_APP_NAME for name, value in names):
+                return
+            used = {name for name, _ in names if len(name) == 1}
+            letter = next((c for c in "abcdefghijklmnopqrstuvwxyz" if c not in used), None)
+            if letter is None:
+                return
+            winreg.SetValueEx(key, letter, 0, winreg.REG_SZ, OPEN_WITH_APP_NAME)
+            try:
+                current, _, _ = winreg.QueryValueEx(key, "MRUList")
+            except OSError:
+                current = ""
+            mru = letter + "".join(ch for ch in str(current) if ch != letter)
+            winreg.SetValueEx(key, "MRUList", 0, winreg.REG_SZ, mru[:26])
+    except OSError:
+        pass
+
+
+def _remove_open_with_list(winreg, ext: str) -> None:
+    path = _open_with_list_path(ext)
+    try:
+        with winreg.OpenKey(winreg.HKEY_CURRENT_USER, path, 0, winreg.KEY_READ | winreg.KEY_WRITE) as key:
+            index = 0
+            remove = []
+            while True:
+                try:
+                    name, value, _ = winreg.EnumValue(key, index)
+                except OSError:
+                    break
+                if name != "MRUList" and value == OPEN_WITH_APP_NAME:
+                    remove.append(name)
+                index += 1
+            if not remove:
+                return
+            for name in remove:
+                try:
+                    winreg.DeleteValue(key, name)
+                except OSError:
+                    pass
+            try:
+                current, _, _ = winreg.QueryValueEx(key, "MRUList")
+            except OSError:
+                current = ""
+            mru = "".join(ch for ch in str(current) if ch not in remove)
+            if mru:
+                winreg.SetValueEx(key, "MRUList", 0, winreg.REG_SZ, mru[:26])
+    except OSError:
+        pass
+
+
+def _delete_registry_tree(winreg, root, path: str) -> None:
+    try:
+        with winreg.OpenKey(root, path, 0, winreg.KEY_READ | winreg.KEY_WRITE) as key:
+            while True:
+                try:
+                    child = winreg.EnumKey(key, 0)
+                except OSError:
+                    break
+                _delete_registry_tree(winreg, root, f"{path}\\{child}")
+    except FileNotFoundError:
+        return
+    except OSError:
+        return
+    try:
+        winreg.DeleteKey(root, path)
+    except OSError:
+        pass
+
+
+def register_open_with() -> int:
+    """Register FileLens per-user under Applications and the Default Apps model."""
+    winreg = _winreg_module()
+    exe = Path(sys.executable).resolve() if IS_FROZEN else Path(__file__).resolve()
+    command = open_with_command()
+    extensions = open_with_extensions()
+    icon = f'"{exe}",0'
+    app_key = rf"Software\Classes\Applications\{OPEN_WITH_APP_NAME}"
+
+    with winreg.CreateKey(winreg.HKEY_CURRENT_USER, app_key) as key:
+        winreg.SetValueEx(key, "FriendlyAppName", 0, winreg.REG_SZ, "FileLens 万览")
+        winreg.SetValueEx(key, "ApplicationCompany", 0, winreg.REG_SZ, "FileLens")
+    with winreg.CreateKey(winreg.HKEY_CURRENT_USER, app_key + r"\DefaultIcon") as key:
+        winreg.SetValueEx(key, "", 0, winreg.REG_SZ, icon)
+    with winreg.CreateKey(winreg.HKEY_CURRENT_USER, app_key + r"\shell\open\command") as key:
+        winreg.SetValueEx(key, "", 0, winreg.REG_SZ, command)
+    with winreg.CreateKey(winreg.HKEY_CURRENT_USER, app_key + r"\SupportedTypes") as key:
+        for ext in extensions:
+            winreg.SetValueEx(key, f".{ext}", 0, winreg.REG_SZ, "")
+
+    prog_key = rf"Software\Classes\{OPEN_WITH_PROG_ID}"
+    with winreg.CreateKey(winreg.HKEY_CURRENT_USER, prog_key) as key:
+        winreg.SetValueEx(key, "FriendlyTypeName", 0, winreg.REG_SZ, "FileLens 万览")
+    with winreg.CreateKey(winreg.HKEY_CURRENT_USER, prog_key + r"\DefaultIcon") as key:
+        winreg.SetValueEx(key, "", 0, winreg.REG_SZ, icon)
+    with winreg.CreateKey(winreg.HKEY_CURRENT_USER, prog_key + r"\shell\open\command") as key:
+        winreg.SetValueEx(key, "", 0, winreg.REG_SZ, command)
+
+    # OpenWithProgids makes the app visible in Explorer's "Open with" menu
+    # without changing the user's current default application.
+    for ext in extensions:
+        ext_key = rf"Software\Classes\.{ext}\OpenWithProgids"
+        try:
+            with winreg.CreateKey(winreg.HKEY_CURRENT_USER, ext_key) as key:
+                winreg.SetValueEx(key, OPEN_WITH_PROG_ID, 0, winreg.REG_NONE, b"")
+        except OSError:
+            pass
+        _add_open_with_list(winreg, ext)
+
+    cap_key = r"Software\FileLens\Capabilities"
+    with winreg.CreateKey(winreg.HKEY_CURRENT_USER, cap_key) as key:
+        winreg.SetValueEx(key, "ApplicationName", 0, winreg.REG_SZ, "FileLens 万览")
+        winreg.SetValueEx(
+            key, "ApplicationDescription", 0, winreg.REG_SZ,
+            "本地运行的全格式文件预览器，支持 3D 模型、Office、PDF、压缩包等。",
+        )
+    with winreg.CreateKey(winreg.HKEY_CURRENT_USER, cap_key + r"\FileAssociations") as key:
+        for ext in extensions:
+            winreg.SetValueEx(key, f".{ext}", 0, winreg.REG_SZ, OPEN_WITH_PROG_ID)
+    with winreg.CreateKey(winreg.HKEY_CURRENT_USER, r"Software\RegisteredApplications") as key:
+        winreg.SetValueEx(key, "FileLens", 0, winreg.REG_SZ, cap_key)
+
+    try:
+        import ctypes
+        ctypes.windll.shell32.SHChangeNotify(0x08000000, 0, None, None)
+    except Exception:
+        pass
+
+    print(f"已注册 FileLens 到 Windows 打开方式，共 {len(extensions)} 种扩展名。")
+    print(f"程序：{exe}")
+    print("现在可以右键文件 → 打开方式 → FileLens 万览。不会修改现有默认应用。")
+    return 0
+
+
+def unregister_open_with() -> int:
+    winreg = _winreg_module()
+    _delete_registry_tree(winreg, winreg.HKEY_CURRENT_USER, rf"Software\Classes\Applications\{OPEN_WITH_APP_NAME}")
+    _delete_registry_tree(winreg, winreg.HKEY_CURRENT_USER, rf"Software\Classes\{OPEN_WITH_PROG_ID}")
+    for ext in open_with_extensions():
+        try:
+            with winreg.OpenKey(
+                winreg.HKEY_CURRENT_USER,
+                rf"Software\Classes\.{ext}\OpenWithProgids",
+                0,
+                winreg.KEY_SET_VALUE,
+            ) as key:
+                winreg.DeleteValue(key, OPEN_WITH_PROG_ID)
+        except OSError:
+            pass
+        _remove_open_with_list(winreg, ext)
+    _delete_registry_tree(winreg, winreg.HKEY_CURRENT_USER, r"Software\FileLens")
+    try:
+        with winreg.OpenKey(winreg.HKEY_CURRENT_USER, r"Software\RegisteredApplications", 0, winreg.KEY_SET_VALUE) as key:
+            winreg.DeleteValue(key, "FileLens")
+    except OSError:
+        pass
+    try:
+        import ctypes
+        ctypes.windll.shell32.SHChangeNotify(0x08000000, 0, None, None)
+    except Exception:
+        pass
+    print("已从 Windows 打开方式中移除 FileLens。")
+    return 0
+
+
 def main() -> None:
     global TOKEN, PORT, SERVER_ARGS
     if os.environ.get("FILELENS_DIAGNOSE"):
@@ -2080,6 +2295,10 @@ def main() -> None:
     parser.add_argument("--port", type=int, default=8765, help="监听端口（默认 8765，自动顺延）")
     parser.add_argument("--no-browser", action="store_true", help="启动后不打开浏览器")
     parser.add_argument("--path", default=None, help="启动后直接打开的文件或文件夹")
+    parser.add_argument("--register", action="store_true", help="注册到 Windows 右键“打开方式”")
+    parser.add_argument("--unregister", action="store_true", help="从 Windows 右键“打开方式”移除")
+    parser.add_argument("--list-open-with", action="store_true", help=argparse.SUPPRESS)
+    parser.add_argument("target", nargs="?", default=None, help="Windows 打开方式传入的文件或文件夹")
     parser.add_argument("--token", default=None, help=argparse.SUPPRESS)
     args = parser.parse_args()
     SERVER_ARGS = args
@@ -2088,6 +2307,23 @@ def main() -> None:
         sys.stderr.reconfigure(encoding="utf-8", errors="replace", line_buffering=True)
     except Exception:
         pass
+    if args.list_open_with:
+        print("\n".join(open_with_extensions()))
+        return
+    if args.unregister:
+        try:
+            raise SystemExit(unregister_open_with())
+        except PermissionError:
+            print("权限不足：请双击“移除打开方式.cmd”，它会用当前用户的正常权限写入注册表。")
+            raise SystemExit(1)
+    if args.register:
+        try:
+            raise SystemExit(register_open_with())
+        except PermissionError:
+            print("权限不足：请双击“注册打开方式.cmd”，它会用当前用户的正常权限写入注册表。")
+            raise SystemExit(1)
+    if args.path is None and args.target:
+        args.path = args.target
     prepare_dirs()
     TOKEN = args.token or secrets.token_urlsafe(24)
     PORT = choose_port(args.port)

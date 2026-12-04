@@ -8,6 +8,7 @@
 - 62 个样例文件放在 `samples/`，可直接试试
 - 深色 / 浅色主题，桌面与移动端自适应
 - 提供 Windows 独立版 `FileLens.exe`，不需要安装 Python
+- 可注册到 Windows 右键“打开方式”，不抢占默认程序
 
 ---
 
@@ -29,6 +30,14 @@ FileLens\FileLens.exe
 - 请保留 `_internal` 文件夹以及 `licenses`、`README.md`，不要只单独移动 exe
 - 首次运行如遇 Windows SmartScreen，选择“更多信息 → 仍要运行”（本地未签名程序）
 
+#### 加入 Windows“打开方式”
+
+双击 `注册打开方式.cmd`。
+
+之后右键任意支持的文件 →“打开方式”，即可看到 **FileLens 万览**。这只会把应用加入候选项，不会抢占当前默认程序。如果“打开方式”窗口没有立即刷新，关闭后重新打开一次，或重启资源管理器。
+
+需要撤销时双击 `移除打开方式.cmd`。注册会覆盖当前 exe 的路径；移动或重新解压程序后，重新运行一次注册脚本即可。
+
 ### 从源码运行
 
 双击 **`启动 FileLens.cmd`**（需要 Python 3.10+）。
@@ -49,6 +58,8 @@ python server.py
 | `--port 8765` | 指定起点端口；被占用时自动向后顺延 |
 | `--no-browser` | 不自动打开浏览器 |
 | `--path "D:\某个位置"` | 启动后直接打开指定文件或文件夹 |
+| `--register` | 注册到 Windows 右键“打开方式” |
+| `--unregister` | 从 Windows 右键“打开方式”移除 |
 
 默认地址为 `http://127.0.0.1:8765/`。如果端口被占用，请查看控制台打印的实际地址。
 
@@ -214,6 +225,8 @@ filelens/
 ├─ assets/                   # 应用图标、Windows 版本信息
 ├─ FileLens.spec             # PyInstaller 独立版构建配置
 ├─ build_exe.cmd             # 双击构建 dist\FileLens\FileLens.exe
+├─ 注册打开方式.cmd / .ps1    # 把 FileLens 加入右键“打开方式”
+├─ 移除打开方式.cmd / .ps1    # 撤销打开方式注册
 ├─ README.md
 └─ THIRD_PARTY_NOTICES.md
 ```
