@@ -15,7 +15,7 @@
 
 ### Windows 独立版（推荐）
 
-从 [Releases](https://github.com/liumoua123/filelens/releases/latest) 下载 `FileLens-1.0.0-win64.zip`，解压后双击：
+从 [Releases](https://github.com/zhanjhn-studio/filelens/releases/latest) 下载 `FileLens-1.0.0-win64.zip`，解压后双击：
 
 ```text
 FileLens\FileLens.exe
