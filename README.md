@@ -38,7 +38,7 @@ FileLens\FileLens.exe
 ### 命令行
 
 ```powershell
-cd "D:\dsh's office\filelens"
+cd "path\to\filelens"
 python server.py
 ```
 
