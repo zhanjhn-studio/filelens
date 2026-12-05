@@ -5,9 +5,16 @@ $exe = Join-Path $here 'FileLens.exe'
 if (-not (Test-Path -LiteralPath $exe)) {
     $exe = Join-Path $here 'dist\FileLens\FileLens.exe'
 }
+$listFile = Join-Path $here 'open-with-extensions.txt'
+if (-not (Test-Path -LiteralPath $listFile)) {
+    $listFile = Join-Path $here 'dist\FileLens\open-with-extensions.txt'
+}
+if (-not (Test-Path -LiteralPath $listFile)) {
+    $listFile = Join-Path $here 'assets\open-with-extensions.txt'
+}
 $extensions = @()
-if (Test-Path -LiteralPath $exe) {
-    $extensions = @(& $exe --list-open-with) | Where-Object { $_ -match '^[a-z0-9]+$' }
+if (Test-Path -LiteralPath $listFile) {
+    $extensions = Get-Content -LiteralPath $listFile | Where-Object { $_ -match '^[a-z0-9]+$' }
 }
 
 $cu = [Microsoft.Win32.Registry]::CurrentUser

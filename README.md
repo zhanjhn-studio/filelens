@@ -25,8 +25,8 @@ FileLens\FileLens.exe
 如果使用本地构建，路径同样是 `dist\FileLens\FileLens.exe`。
 
 - 不需要安装 Python，也不需要联网
-- 启动后自动打开默认浏览器
-- 控制台窗口就是本地服务；关闭窗口或按 `Ctrl+C` 停止
+- 启动后会打开一个小的 **FileLens 控制窗口**，并自动打开默认浏览器；不再弹出黑色 cmd
+- 关闭控制窗口即停止本地服务；窗口里也可以重新打开浏览器
 - 请保留 `_internal` 文件夹以及 `licenses`、`README.md`，不要只单独移动 exe
 - 首次运行如遇 Windows SmartScreen，选择“更多信息 → 仍要运行”（本地未签名程序）
 
@@ -272,13 +272,13 @@ filelens/
 ## 故障排查
 
 **浏览器没有自动打开**
-查看控制台打印的地址，手动访问 `http://127.0.0.1:<端口>/`。独立版请确认 `_internal` 文件夹与 `FileLens.exe` 在同一目录。
+在 FileLens 控制窗口中点击“打开浏览器”，或手动访问窗口里显示的地址。独立版请确认 `_internal` 文件夹与 `FileLens.exe` 在同一目录。
 
 **独立版提示缺少文件 / 无法启动**
 不要只复制 `FileLens.exe`；整个 `FileLens` 文件夹（包含 `_internal`）需要保持完整。若从压缩包运行，请先完整解压，不要直接在压缩软件预览窗口中双击。
 
 **端口被占用**
-服务会自动顺延端口；也可以显式指定 `python server.py --port 9000`。
+服务会自动顺延端口；控制窗口会显示实际地址。源码运行时也可以显式指定 `python server.py --port 9000`。
 
 **PDF 显示空白**
 点击预览顶部“新窗口打开”，或确认 Chrome/Edge 的 PDF 查看器未被禁用。

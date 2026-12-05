@@ -2283,8 +2283,122 @@ def unregister_open_with() -> int:
     return 0
 
 
+def _redirect_frozen_output() -> None:
+    """Windowed builds have no console; keep startup diagnostics in a log file."""
+    if not IS_FROZEN:
+        return
+    try:
+        CACHE_DIR.mkdir(parents=True, exist_ok=True)
+        log = open(CACHE_DIR / "filelens.log", "a", encoding="utf-8", buffering=1)
+        sys.stdout = log
+        sys.stderr = log
+    except Exception:
+        pass
+
+
+def _show_error(message: str) -> None:
+    if os.name == "nt":
+        try:
+            import ctypes
+            ctypes.windll.user32.MessageBoxW(None, message, "FileLens 万览", 0x10)
+            return
+        except Exception:
+            pass
+    print(message)
+
+
+def run_control_window(httpd, url: str, opened_path: Optional[str] = None, auto_open: bool = True) -> None:
+    """Small native control window used by the windowed standalone build."""
+    import tkinter as tk
+
+    bg = "#0e120d"
+    fg = "#eef1e7"
+    muted = "#8d9887"
+    accent = "#d7ff63"
+    blue = "#8bd3ff"
+    root = tk.Tk()
+    root.title("FileLens 万览")
+    root.geometry("430x252")
+    root.resizable(False, False)
+    root.configure(bg=bg)
+    try:
+        icon = BUNDLE_DIR / "assets" / "filelens.ico"
+        if icon.exists():
+            root.iconbitmap(default=str(icon))
+    except Exception:
+        pass
+
+    tk.Label(root, text="◈  FileLens 万览", bg=bg, fg=accent,
+             font=("Microsoft YaHei UI", 18, "bold")).pack(anchor="w", padx=22, pady=(18, 0))
+    tk.Label(root, text="本地预览服务已启动", bg=bg, fg=fg,
+             font=("Microsoft YaHei UI", 11)).pack(anchor="w", padx=23, pady=(3, 0))
+
+    url_label = tk.Label(root, text=url, bg=bg, fg=blue, cursor="hand2",
+                         font=("Consolas", 10, "underline"))
+    url_label.pack(anchor="w", padx=23, pady=(9, 0))
+
+    if opened_path:
+        name = Path(opened_path).name
+        if len(name) > 46:
+            name = name[:43] + "…"
+        tk.Label(root, text=f"已打开：{name}", bg=bg, fg=muted,
+                 font=("Microsoft YaHei UI", 9)).pack(anchor="w", padx=23, pady=(4, 0))
+    else:
+        tk.Label(root, text="把文件拖进浏览器页面即可预览", bg=bg, fg=muted,
+                 font=("Microsoft YaHei UI", 9)).pack(anchor="w", padx=23, pady=(4, 0))
+
+    frame = tk.Frame(root, bg=bg)
+    frame.pack(anchor="w", padx=20, pady=(16, 0))
+
+    stopping = False
+
+    def open_browser():
+        try:
+            webbrowser.open(url)
+        except Exception:
+            pass
+
+    def stop():
+        nonlocal stopping
+        if stopping:
+            return
+        stopping = True
+        try:
+            httpd.shutdown()
+        except Exception:
+            pass
+        try:
+            httpd.server_close()
+        except Exception:
+            pass
+        try:
+            root.destroy()
+        except Exception:
+            pass
+
+    tk.Button(frame, text="打开浏览器", command=open_browser, bg=accent, fg="#182101",
+              activebackground="#ecffa4", activeforeground="#182101", relief="flat",
+              bd=0, padx=16, pady=7, font=("Microsoft YaHei UI", 10, "bold"),
+              cursor="hand2").pack(side="left")
+    tk.Button(frame, text="退出 FileLens", command=stop, bg="#222a1f", fg=fg,
+              activebackground="#303a2b", activeforeground=fg, relief="flat",
+              bd=0, padx=14, pady=7, font=("Microsoft YaHei UI", 10),
+              cursor="hand2").pack(side="left", padx=(8, 0))
+
+    tk.Label(root, text="关闭此窗口即停止本地服务", bg=bg, fg="#5f6b5a",
+             font=("Microsoft YaHei UI", 8)).pack(anchor="w", padx=23, pady=(13, 0))
+
+    url_label.bind("<Button-1>", lambda _event: open_browser())
+    root.protocol("WM_DELETE_WINDOW", stop)
+    threading.Thread(target=httpd.serve_forever, kwargs={"poll_interval": 0.25}, daemon=True).start()
+    if auto_open:
+        root.after(700, open_browser)
+    root.mainloop()
+
+
 def main() -> None:
     global TOKEN, PORT, SERVER_ARGS
+    _redirect_frozen_output()
     if os.environ.get("FILELENS_DIAGNOSE"):
         print("bundle:", BUNDLE_DIR)
         print("app:", APP_DIR)
@@ -2297,7 +2411,6 @@ def main() -> None:
     parser.add_argument("--path", default=None, help="启动后直接打开的文件或文件夹")
     parser.add_argument("--register", action="store_true", help="注册到 Windows 右键“打开方式”")
     parser.add_argument("--unregister", action="store_true", help="从 Windows 右键“打开方式”移除")
-    parser.add_argument("--list-open-with", action="store_true", help=argparse.SUPPRESS)
     parser.add_argument("target", nargs="?", default=None, help="Windows 打开方式传入的文件或文件夹")
     parser.add_argument("--token", default=None, help=argparse.SUPPRESS)
     args = parser.parse_args()
@@ -2307,9 +2420,6 @@ def main() -> None:
         sys.stderr.reconfigure(encoding="utf-8", errors="replace", line_buffering=True)
     except Exception:
         pass
-    if args.list_open_with:
-        print("\n".join(open_with_extensions()))
-        return
     if args.unregister:
         try:
             raise SystemExit(unregister_open_with())
@@ -2330,7 +2440,8 @@ def main() -> None:
     try:
         httpd = FileLensServer(("127.0.0.1", PORT), FileLensHandler)
     except OSError as exc:
-        raise SystemExit(f"无法启动本地服务：{exc}")
+        _show_error(f"无法启动本地服务：{exc}")
+        raise SystemExit(1)
     url = f"http://127.0.0.1:{PORT}/"
     bar = "─" * 58
     print()
@@ -2344,6 +2455,17 @@ def main() -> None:
     print(f"  {bar}")
     print("  按 Ctrl+C 停止服务。")
     print()
+    if IS_FROZEN:
+        try:
+            run_control_window(httpd, url, args.path, auto_open=not args.no_browser)
+        except Exception as exc:
+            _show_error(f"无法创建 FileLens 控制窗口：{exc}")
+            try:
+                httpd.server_close()
+            except Exception:
+                pass
+            raise SystemExit(1)
+        return
     if not args.no_browser:
         threading.Timer(0.7, lambda: webbrowser.open(url)).start()
     try:

@@ -10,7 +10,18 @@ if (-not (Test-Path -LiteralPath $exe)) {
     exit 1
 }
 $exe = (Resolve-Path -LiteralPath $exe).Path
-$extensions = @(& $exe --list-open-with) | Where-Object { $_ -match '^[a-z0-9]+$' }
+$listFile = Join-Path $here 'open-with-extensions.txt'
+if (-not (Test-Path -LiteralPath $listFile)) {
+    $listFile = Join-Path $here 'dist\FileLens\open-with-extensions.txt'
+}
+if (-not (Test-Path -LiteralPath $listFile)) {
+    $listFile = Join-Path $here 'assets\open-with-extensions.txt'
+}
+if (-not (Test-Path -LiteralPath $listFile)) {
+    Write-Host '[错误] 未找到 open-with-extensions.txt。' -ForegroundColor Red
+    exit 1
+}
+$extensions = Get-Content -LiteralPath $listFile | Where-Object { $_ -match '^[a-z0-9]+$' }
 if ($extensions.Count -eq 0) {
     Write-Host '[错误] 没有读取到可注册的扩展名。' -ForegroundColor Red
     exit 1

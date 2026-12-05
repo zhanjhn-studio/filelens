@@ -8,6 +8,7 @@ ROOT = Path(SPECPATH)
 datas = [
     (str(ROOT / "web"), "web"),
     (str(ROOT / "vendor" / "python"), "vendor/python"),
+    (str(ROOT / "assets"), "assets"),
 ]
 
 a = Analysis(
@@ -24,7 +25,7 @@ a = Analysis(
     hookspath=[],
     hooksconfig={},
     runtime_hooks=[],
-    excludes=["tkinter", "test", "unittest", "pydoc_data"],
+    excludes=["test", "unittest", "pydoc_data"],
     noarchive=False,
     optimize=0,
 )
@@ -40,7 +41,7 @@ exe = EXE(
     bootloader_ignore_signals=False,
     strip=False,
     upx=False,
-    console=True,
+    console=False,
     disable_windowed_traceback=False,
     argv_emulation=False,
     target_arch=None,
