@@ -2353,10 +2353,15 @@ def run_control_window(httpd, url: str, opened_path: Optional[str] = None, auto_
     stopping = False
 
     def open_browser():
-        try:
-            webbrowser.open(url)
-        except Exception:
-            pass
+        # ShellExecute / webbrowser.open can block for several seconds while
+        # the default browser starts. Never run it on Tk's UI thread.
+        def _open():
+            try:
+                webbrowser.open(url)
+            except Exception:
+                pass
+
+        threading.Thread(target=_open, daemon=True).start()
 
     def stop():
         nonlocal stopping
