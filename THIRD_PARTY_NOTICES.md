@@ -22,6 +22,7 @@ Full license texts are in [`licenses/`](licenses/).
 | [Basis Universal](https://github.com/BinomialLLC/basis_universal) | bundled with Three.js | Apache-2.0 | `web/vendor/basis/` |
 | [fflate](https://github.com/101arrowz/fflate) | 0.8.3 | MIT | bundled in `web/vendor/model-viewer.js` |
 | [meshoptimizer](https://github.com/zeux/meshoptimizer) | 1.1 | MIT | bundled in `web/vendor/model-viewer.js` |
+| [Microsoft Edge WebView2 SDK](https://learn.microsoft.com/microsoft-edge/webview2/) | 1.0.3856.49 | Microsoft WebView2 SDK license | `vendor/webview2/`, copied next to the launcher |
 
 ### Note on pptx-preview
 

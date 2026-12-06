@@ -36,7 +36,7 @@ exe = EXE(
     a.scripts,
     [],
     exclude_binaries=True,
-    name="FileLens",
+    name="FileLensServer",
     debug=False,
     bootloader_ignore_signals=False,
     strip=False,
@@ -58,6 +58,6 @@ coll = COLLECT(
     strip=False,
     upx=False,
     upx_exclude=[],
-    name="FileLens",
+    name="FileLensServer",
 )
 

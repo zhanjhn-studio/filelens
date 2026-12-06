@@ -2416,6 +2416,8 @@ def main() -> None:
     parser.add_argument("--path", default=None, help="启动后直接打开的文件或文件夹")
     parser.add_argument("--register", action="store_true", help="注册到 Windows 右键“打开方式”")
     parser.add_argument("--unregister", action="store_true", help="从 Windows 右键“打开方式”移除")
+    parser.add_argument("--headless", action="store_true", help=argparse.SUPPRESS)
+    parser.add_argument("--port-file", default=None, help=argparse.SUPPRESS)
     parser.add_argument("target", nargs="?", default=None, help="Windows 打开方式传入的文件或文件夹")
     parser.add_argument("--token", default=None, help=argparse.SUPPRESS)
     args = parser.parse_args()
@@ -2447,6 +2449,11 @@ def main() -> None:
     except OSError as exc:
         _show_error(f"无法启动本地服务：{exc}")
         raise SystemExit(1)
+    if args.port_file:
+        try:
+            Path(args.port_file).write_text(str(PORT), encoding="utf-8")
+        except Exception:
+            pass
     url = f"http://127.0.0.1:{PORT}/"
     bar = "─" * 58
     print()
@@ -2460,7 +2467,7 @@ def main() -> None:
     print(f"  {bar}")
     print("  按 Ctrl+C 停止服务。")
     print()
-    if IS_FROZEN:
+    if IS_FROZEN and not args.headless:
         try:
             run_control_window(httpd, url, args.path, auto_open=not args.no_browser)
         except Exception as exc:
@@ -2471,7 +2478,7 @@ def main() -> None:
                 pass
             raise SystemExit(1)
         return
-    if not args.no_browser:
+    if not args.headless and not args.no_browser:
         threading.Timer(0.7, lambda: webbrowser.open(url)).start()
     try:
         httpd.serve_forever(poll_interval=0.25)

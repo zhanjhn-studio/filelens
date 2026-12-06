@@ -25,8 +25,8 @@ FileLens\FileLens.exe
 如果使用本地构建，路径同样是 `dist\FileLens\FileLens.exe`。
 
 - 不需要安装 Python，也不需要联网
-- 启动后会打开一个小的 **FileLens 控制窗口**，并自动打开默认浏览器；不再弹出黑色 cmd
-- 关闭控制窗口即停止本地服务；窗口里也可以重新打开浏览器
+- 启动后会打开 **FileLens 自己的窗口**，文件预览直接嵌入程序内（WebView2），不再调用默认浏览器，也不会弹出黑色 cmd
+- 关闭窗口即停止本地服务；文件选择、3D、PDF、Office 等都在窗口内完成
 - 请保留 `_internal` 文件夹以及 `licenses`、`README.md`，不要只单独移动 exe
 - 首次运行如遇 Windows SmartScreen，选择“更多信息 → 仍要运行”（本地未签名程序）
 
@@ -65,20 +65,21 @@ python server.py
 
 ### 构建 Windows 独立版
 
-在源码目录双击 `build_exe.cmd`，或执行：
+在源码目录双击 `build_exe.cmd`。它会完成三步：
 
-```powershell
-python -m pip install pyinstaller
-pyinstaller FileLens.spec --noconfirm --clean
-```
+1. 用 PyInstaller 构建内嵌 Python 服务 `FileLensServer.exe`
+2. 用系统自带的 C# 编译器构建 WebView2 桌面启动器 `FileLens.exe`
+3. 把 WebView2 DLL、脚本、许可证、样例和文档组装到 `dist\FileLens`
 
-产物为 `dist\FileLens\FileLens.exe`，同目录下的 `_internal` 是运行时资源，必须一起分发。构建配置见 `FileLens.spec`，图标和版本信息在 `assets/`。
+产物为 `dist\FileLens\FileLens.exe`，同目录下的 `_internal` 是服务运行时资源，必须一起分发。构建配置见 `FileLens.spec`，桌面启动器源码在 `launcher/`，图标和版本信息在 `assets/`。
 
 ### 环境要求
 
 **独立版**：Windows 10 / 11 64 位、Chrome 或 Edge、支持 WebGL 的显卡环境即可，无需 Python。
 
-**源码运行 / 构建**：额外需要 Python 3.10+（本机已在 Python 3.14 上验证）。3D 预览需要浏览器支持 WebGL（建议开启硬件加速）。所有前端资源已随应用打包，预览过程无需联网。
+**源码运行 / 构建**：额外需要 Python 3.10+（本机已在 Python 3.14 上验证）。3D 预览需要 WebGL（建议开启硬件加速）。所有前端资源已随应用打包，预览过程无需联网。
+
+独立版使用 Windows 自带的 **Microsoft Edge WebView2 Runtime**（Windows 10/11 通常已安装；如缺失，可从微软官网安装 WebView2 Runtime）。
 
 ---
 
@@ -223,7 +224,9 @@ filelens/
 ├─ samples/                  # 62 个可直接打开的样例文件
 ├─ licenses/                 # 第三方许可证
 ├─ assets/                   # 应用图标、Windows 版本信息
-├─ FileLens.spec             # PyInstaller 独立版构建配置
+├─ launcher/                 # C# WebView2 桌面启动器
+├─ vendor/webview2/          # WebView2 SDK 运行库
+├─ FileLens.spec             # PyInstaller 服务端构建配置
 ├─ build_exe.cmd             # 双击构建 dist\FileLens\FileLens.exe
 ├─ 注册打开方式.cmd / .ps1    # 把 FileLens 加入右键“打开方式”
 ├─ 移除打开方式.cmd / .ps1    # 撤销打开方式注册
@@ -272,13 +275,13 @@ filelens/
 ## 故障排查
 
 **浏览器没有自动打开**
-在 FileLens 控制窗口中点击“打开浏览器”，或手动访问窗口里显示的地址。独立版请确认 `_internal` 文件夹与 `FileLens.exe` 在同一目录。
+独立版是程序内嵌预览，不需要浏览器。若窗口空白，请确认 `FileLensServer.exe`、`_internal` 文件夹与 `FileLens.exe` 在同一目录；若提示 WebView2 初始化失败，请安装 Microsoft Edge WebView2 Runtime。
 
 **独立版提示缺少文件 / 无法启动**
-不要只复制 `FileLens.exe`；整个 `FileLens` 文件夹（包含 `_internal`）需要保持完整。若从压缩包运行，请先完整解压，不要直接在压缩软件预览窗口中双击。
+不要只复制 `FileLens.exe`；整个 `FileLens` 文件夹（包含 `_internal`、`FileLensServer.exe` 和 WebView2 DLL）需要保持完整。若从压缩包运行，请先完整解压，不要直接在压缩软件预览窗口中双击。
 
 **端口被占用**
-服务会自动顺延端口；控制窗口会显示实际地址。源码运行时也可以显式指定 `python server.py --port 9000`。
+服务会自动顺延端口；程序窗口会正常加载实际地址。源码运行时也可以显式指定 `python server.py --port 9000`。
 
 **PDF 显示空白**
 点击预览顶部“新窗口打开”，或确认 Chrome/Edge 的 PDF 查看器未被禁用。
@@ -299,7 +302,7 @@ HEIC 转码依赖随包携带的 `pillow-heif`；如果 Python 版本或平台�
 
 ## 第三方组件
 
-详细清单与许可证见 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) 和 `licenses/`。3D 查看器由 Three.js 及 Draco / Basis Universal / Meshopt 解码器组成，全部随应用离线打包。
+详细清单与许可证见 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) 和 `licenses/`。3D 查看器由 Three.js 及 Draco / Basis Universal / Meshopt 解码器组成；独立版桌面窗口使用 Microsoft Edge WebView2 Runtime，全部随应用离线打包。
 
 主要引擎：
 
