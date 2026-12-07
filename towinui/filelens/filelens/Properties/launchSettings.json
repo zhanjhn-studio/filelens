@@ -1,0 +1,10 @@
+{
+  "profiles": {
+    "filelens (Package)": {
+      "commandName": "MsixPackage"
+    },
+    "filelens (Unpackaged)": {
+      "commandName": "Project"
+    }
+  }
+}

@@ -1,4 +1,4 @@
-﻿.cache/
+.cache/
 __pycache__/
 *.pyc
 
@@ -10,3 +10,14 @@ hello.exe
 dist2/
 
 debug.log
+
+# WinUI / .NET build output (towinui/)
+.vs/
+bin/
+obj/
+*.user
+*.suo
+AppPackages/
+BundleArtifacts/
+Package.StoreAssociation.xml
+_pkginfo.txt
