@@ -1,7 +1,0 @@
-newmtl CrystalGlass
-Ka 0.1 0.2 0.2
-Kd 0.25 0.72 0.82
-Ks 1 1 1
-Ns 300
-d 0.85
-illum 2

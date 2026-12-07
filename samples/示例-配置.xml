@@ -1,9 +1,0 @@
-<?xml version="1.0" encoding="UTF-8"?>
-<FileLens version="1.0.0" local="true">
-  <renderers>
-    <renderer mode="image" engine="browser" />
-    <renderer mode="office" engine="client" />
-    <renderer mode="archive" engine="libarchive" />
-  </renderers>
-  <privacy upload="false" telemetry="false" bind="127.0.0.1" />
-</FileLens>

@@ -1,8 +1,0 @@
-# Optional Python engines bundled under vendor/python.
-# Reinstall with:
-#   python -m pip install --target vendor/python -r requirements-optional.txt
-Pillow>=13.0.0
-pillow-heif>=1.9.0
-pypdf>=7.2.0
-mutagen>=1.48.0
-fonttools>=4.69.0
