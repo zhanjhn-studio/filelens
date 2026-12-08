@@ -69,47 +69,88 @@ internal sealed class WebViewPreviewer : IPreviewer
     }
 }
 
-/// <summary>ZIP / TAR / GZ / BZ2 / XZ streams: list entries and allow in-archive preview.</summary>
+/// <summary>ZIP / TAR / GZ / BZ2 / XZ / 7Z / RAR: list entries; ZIP and TAR in managed code.</summary>
 internal sealed class ArchivePreviewer : IPreviewer
 {
     private static readonly HashSet<string> ZipLike = new(StringComparer.OrdinalIgnoreCase)
-    { ".zip", ".jar", ".war", ".ear", ".apk", ".ipa", ".whl", ".crx", ".xpi", ".epub" };
-    private static readonly HashSet<string> TarLike = new(StringComparer.OrdinalIgnoreCase)
-    { ".tar", ".tgz", ".tar.gz", ".tbz2", ".tar.bz2", ".txz", ".tar.xz" };
-    private static readonly HashSet<string> SingleStream = new(StringComparer.OrdinalIgnoreCase)
-    { ".gz", ".bz2", ".xz", ".zst", ".br" };
+    { ".zip", ".jar", ".war", ".ear", ".apk", ".ipa", ".whl", ".crx", ".xpi" };
 
-    public bool CanHandle(FileItem item) => ZipLike.Contains(item.Extension) || TarLike.Contains(item.Extension) || SingleStream.Contains(item.Extension);
+    private static readonly HashSet<string> TarLike = new(StringComparer.OrdinalIgnoreCase)
+    { ".tar" };
+
+    private static readonly HashSet<string> CompressedTar = new(StringComparer.OrdinalIgnoreCase)
+    { ".tgz", ".tbz", ".tbz2", ".txz", ".tzst" };
+
+    private static readonly HashSet<string> GzLike = new(StringComparer.OrdinalIgnoreCase) { ".gz" };
+    private static readonly HashSet<string> BareStreams = new(StringComparer.OrdinalIgnoreCase) { ".bz2", ".xz", ".zst", ".lzma" };
+
+    private static readonly HashSet<string> TarHandleable = new(StringComparer.OrdinalIgnoreCase)
+    { ".rar", ".7z", ".iso", ".cab", ".lzh", ".arj", ".cpio", ".rpm", ".deb" };
+
+    public bool CanHandle(FileItem item)
+    {
+        var e = item.Extension;
+        if (ZipLike.Contains(e) || TarLike.Contains(e) || CompressedTar.Contains(e) ||
+            GzLike.Contains(e) || BareStreams.Contains(e) || TarHandleable.Contains(e))
+            return true;
+        // ".tar.gz" style double extensions resolve to ".gz"
+        return item.Name.EndsWith(".tar.gz", StringComparison.OrdinalIgnoreCase) ||
+               item.Name.EndsWith(".tar.bz2", StringComparison.OrdinalIgnoreCase) ||
+               item.Name.EndsWith(".tar.xz", StringComparison.OrdinalIgnoreCase);
+    }
 
     public Task<PreviewResult> PreviewAsync(FileItem item, CancellationToken ct)
     {
         ct.ThrowIfCancellationRequested();
-        var entries = new List<ArchiveEntry>();
+        var name = item.Name.ToLowerInvariant();
+        var ext = item.Extension.ToLowerInvariant();
+        List<ArchiveEntry>? entries = null;
         string note = "";
 
         try
         {
-            if (ZipLike.Contains(item.Extension))
+            if (name.EndsWith(".tar.gz", StringComparison.Ordinal) || ext == ".tgz" || ext == ".gz")
             {
-                using var zip = ZipFile.OpenRead(item.FullPath);
-                foreach (var e in zip.Entries.Take(800))
-                    entries.Add(new ArchiveEntry(e.FullName, e.Length, string.IsNullOrEmpty(e.Name)));
+                // A .tar.gz is a tarball; a bare .gz is a single compressed file.
+                using (var fs = new FileStream(item.FullPath, FileMode.Open, FileAccess.Read, FileShare.ReadWrite))
+                using (var gz = new GZipStream(fs, CompressionMode.Decompress))
+                {
+                    entries = ArchiveReader.ListTar(gz);
+                }
+
+                if (entries is null)
+                {
+                    var single = ArchiveReader.ListGZip(item.FullPath,
+                        Path.GetFileNameWithoutExtension(item.Name));
+                    if (single is not null)
+                    {
+                        entries = single.Value.entries;
+                        note = $"已解压 {FileItem.FormatSize(single.Value.size)}";
+                    }
+                }
             }
-            else if (TarLike.Contains(item.Extension))
+            else if (name.EndsWith(".tar.bz2", StringComparison.Ordinal) ||
+                     name.EndsWith(".tar.xz", StringComparison.Ordinal) ||
+                     ext is ".tbz" or ".tbz2" or ".txz" or ".tzst" or ".tar")
             {
-                using var raw = OpenDecompressor(item);
-                using var tar = new TarReader(raw);
-                TarEntry? e;
-                while ((e = tar.GetNextEntry()) is not null && entries.Count < 800)
-                    entries.Add(new ArchiveEntry(e.Name, e.Length, e.EntryType == TarEntryType.Directory));
+                entries = ArchiveReader.ListWithTar(item.FullPath);
+            }
+            else if (ZipLike.Contains(ext))
+            {
+                entries = ArchiveReader.ListZip(item.FullPath);
+            }
+            else if (BareStreams.Contains(ext))
+            {
+                // No managed codec in the BCL for these; report honestly with size.
+                entries = new List<ArchiveEntry>
+                {
+                    new(Path.GetFileNameWithoutExtension(item.Name), item.Size, false),
+                };
+                note = $"单文件 {item.Type.Label} 压缩流 · 原始大小未知（系统未提供该格式的解压器）";
             }
             else
             {
-                using var raw = OpenDecompressor(item);
-                using var ms = new MemoryStream();
-                raw.CopyTo(ms, 16 * 1024 * 1024);
-                note = $"已解压为 {FileItem.FormatSize(ms.Length)}";
-                entries.Add(new ArchiveEntry(Path.GetFileNameWithoutExtension(item.Name), ms.Length, false));
+                entries = ArchiveReader.ListWithTar(item.FullPath);
             }
         }
         catch (Exception ex)
@@ -117,64 +158,26 @@ internal sealed class ArchivePreviewer : IPreviewer
             return Task.FromResult(PreviewResult.Placeholder(item, $"无法读取压缩包：{ex.Message}"));
         }
 
-        if (entries.Count == 0)
-            return Task.FromResult(PreviewResult.Placeholder(item, "压缩包为空或格式不受支持。"));
+        if (entries is null || entries.Count == 0)
+        {
+            return Task.FromResult(PreviewResult.Placeholder(item,
+                ArchiveReader.FindTar() is null
+                    ? "该压缩格式需要系统自带的 tar 组件，当前系统不可用。"
+                    : "压缩包为空，或使用了不支持的压缩算法（如加密 RAR）。"));
+        }
+
+        var subtitle = $"{item.Type.Label} · {entries.Count} 个条目";
+        if (note.Length > 0) subtitle += " · " + note;
+        subtitle += $" · {item.SizeText}";
 
         return Task.FromResult(new PreviewResult
         {
             Kind = PreviewKind.Archive,
             Title = item.Name,
-            Subtitle = $"{item.Type.Label} · {entries.Count} 个条目{(note.Length > 0 ? " · " + note : "")} · {item.SizeText}",
+            Subtitle = subtitle,
             ArchiveEntries = entries,
         });
     }
-
-    private static Stream OpenDecompressor(FileItem item)
-    {
-        var fs = new FileStream(item.FullPath, FileMode.Open, FileAccess.Read, FileShare.ReadWrite);
-        var ext = item.Extension.ToLowerInvariant();
-        var name = item.Name.ToLowerInvariant();
-        if (ext is ".gz" || name.EndsWith(".tgz") || name.EndsWith(".tar.gz")) return new GZipStream(fs, CompressionMode.Decompress);
-        if (ext is ".bz2" || name.EndsWith(".tbz2") || name.EndsWith(".tar.bz2")) return new BZip2Stream(fs);
-        if (ext is ".xz" || name.EndsWith(".txz") || name.EndsWith(".tar.xz")) return new XZStream(fs);
-        return fs;
-    }
-}
-
-// Minimal managed decompressors for bzip2/xz are not in the BCL; we surface a
-// clear placeholder instead of pretending. GZip/TAR/ZIP are fully supported.
-internal sealed class BZip2Stream : Stream
-{
-    private readonly Stream _inner;
-    public BZip2Stream(Stream inner) { _inner = inner; }
-    public override bool CanRead => false;
-    public override bool CanSeek => false;
-    public override bool CanWrite => false;
-    public override long Length => throw new NotSupportedException("BZip2 解压暂未内置");
-    public override long Position { get => throw new NotSupportedException(); set => throw new NotSupportedException(); }
-    public override void Flush() { }
-    public override int Read(byte[] buffer, int offset, int count) => throw new NotSupportedException("BZip2 解压暂未内置");
-    public override long Seek(long offset, SeekOrigin origin) => throw new NotSupportedException();
-    public override void SetLength(long value) => throw new NotSupportedException();
-    public override void Write(byte[] buffer, int offset, int count) => throw new NotSupportedException();
-    protected override void Dispose(bool disposing) { if (disposing) _inner.Dispose(); base.Dispose(disposing); }
-}
-
-internal sealed class XZStream : Stream
-{
-    private readonly Stream _inner;
-    public XZStream(Stream inner) { _inner = inner; }
-    public override bool CanRead => false;
-    public override bool CanSeek => false;
-    public override bool CanWrite => false;
-    public override long Length => throw new NotSupportedException("XZ 解压暂未内置");
-    public override long Position { get => throw new NotSupportedException(); set => throw new NotSupportedException(); }
-    public override void Flush() { }
-    public override int Read(byte[] buffer, int offset, int count) => throw new NotSupportedException("XZ 解压暂未内置");
-    public override long Seek(long offset, SeekOrigin origin) => throw new NotSupportedException();
-    public override void SetLength(long value) => throw new NotSupportedException();
-    public override void Write(byte[] buffer, int offset, int count) => throw new NotSupportedException();
-    protected override void Dispose(bool disposing) { if (disposing) _inner.Dispose(); base.Dispose(disposing); }
 }
 
 /// <summary>EPUB: read table of contents and the first chapter's text.</summary>
@@ -313,7 +316,175 @@ internal sealed class EmailPreviewer : IPreviewer
     }
 }
 
-/// <summary>Font: parse name table + show a rendering sample via FontFamily in the UI.</summary>
+/// <summary>RTF: strip control words and decode escaped characters into readable text.</summary>
+internal sealed class RtfPreviewer : IPreviewer
+{
+    public bool CanHandle(FileItem item) => item.Extension.Equals(".rtf", StringComparison.OrdinalIgnoreCase);
+
+    public async Task<PreviewResult> PreviewAsync(FileItem item, CancellationToken ct)
+    {
+        var raw = await ZipText.ReadTextAsync(item.FullPath, ct, 4 * 1024 * 1024);
+        var text = StripRtf(raw);
+        if (string.IsNullOrWhiteSpace(text))
+            return PreviewResult.Placeholder(item, "RTF 文档中没有可提取的文本。");
+
+        return new PreviewResult
+        {
+            Kind = PreviewKind.Document,
+            Title = item.Name,
+            Subtitle = $"RTF 文档 · {text.Length:N0} 字符 · {item.SizeText}",
+            DocBlocks = new[] { new DocBlock("Body", text) },
+        };
+    }
+
+    /// <summary>
+    /// Walks the RTF control stream: handles \par, \line, \tab, \uN unicode
+    /// escapes, \'hh hex bytes, and skips ignorable destinations like \fonttbl.
+    /// </summary>
+    private static string StripRtf(string rtf)
+    {
+        var sb = new StringBuilder();
+        var groupStack = new Stack<int>();
+        int ignorableDepth = -1;
+        int depth = 0;
+        int i = 0;
+        var pendingBytes = new List<byte>();
+
+        void FlushBytes()
+        {
+            if (pendingBytes.Count == 0) return;
+            try
+            {
+                var s = Encoding.GetEncoding(1252).GetString(pendingBytes.ToArray());
+                sb.Append(s);
+            }
+            catch { }
+            pendingBytes.Clear();
+        }
+
+        while (i < rtf.Length)
+        {
+            char c = rtf[i];
+            switch (c)
+            {
+                case '{':
+                    depth++;
+                    groupStack.Push(depth);
+                    i++;
+                    continue;
+                case '}':
+                    FlushBytes();
+                    if (groupStack.Count > 0) groupStack.Pop();
+                    if (ignorableDepth >= 0 && depth <= ignorableDepth) ignorableDepth = -1;
+                    depth--;
+                    i++;
+                    continue;
+                case '\\':
+                    {
+                        if (i + 1 >= rtf.Length) { i++; continue; }
+                        char n = rtf[i + 1];
+
+                        if (n == '\\' || n == '{' || n == '}')
+                        {
+                            FlushBytes(); sb.Append(n); i += 2; continue;
+                        }
+                        if (n == '\'')
+                        {
+                            if (i + 3 < rtf.Length &&
+                                byte.TryParse(rtf.AsSpan(i + 2, 2), System.Globalization.NumberStyles.HexNumber,
+                                              null, out byte b))
+                                pendingBytes.Add(b);
+                            i += 4;
+                            continue;
+                        }
+                        if (n == '*')
+                        {
+                            FlushBytes();
+                            ignorableDepth = depth;
+                            i += 2;
+                            continue;
+                        }
+
+                        // Control word
+                        int j = i + 1;
+                        while (j < rtf.Length && char.IsLetter(rtf[j])) j++;
+                        var word = rtf.Substring(i + 1, j - i - 1);
+
+                        // Optional numeric parameter (may be negative)
+                        int numStart = j;
+                        if (j < rtf.Length && (rtf[j] == '-' || char.IsDigit(rtf[j])))
+                        {
+                            j++;
+                            while (j < rtf.Length && char.IsDigit(rtf[j])) j++;
+                        }
+                        int.TryParse(rtf.AsSpan(numStart, j - numStart), out int param);
+
+                        // Trailing space is part of the control word
+                        if (j < rtf.Length && rtf[j] == ' ') j++;
+
+                        if (ignorableDepth < 0)
+                        {
+                            FlushBytes();
+                            switch (word)
+                            {
+                                case "par":
+                                case "line":
+                                    sb.Append('\n');
+                                    break;
+                                case "tab":
+                                    sb.Append('\t');
+                                    break;
+                                case "u":
+                                    // \uN uses a signed 16-bit code unit; negative values wrap.
+                                    int code = param < 0 ? param + 65536 : param;
+                                    sb.Append((char)code);
+                                    // Skip the ANSI fallback character that follows.
+                                    if (j < rtf.Length && rtf[j] != '\\' && rtf[j] != '{' && rtf[j] != '}') j++;
+                                    break;
+                                case "emdash":
+                                    sb.Append('—');
+                                    break;
+                                case "endash":
+                                    sb.Append('–');
+                                    break;
+                                case "bullet":
+                                    sb.Append('•');
+                                    break;
+                                case "lquote":
+                                    sb.Append('‘');
+                                    break;
+                                case "rquote":
+                                    sb.Append('’');
+                                    break;
+                                case "ldblquote":
+                                    sb.Append('“');
+                                    break;
+                                case "rdblquote":
+                                    sb.Append('”');
+                                    break;
+                            }
+                        }
+                        i = j;
+                        continue;
+                    }
+                case '\r':
+                case '\n':
+                    i++;
+                    continue;
+                default:
+                    FlushBytes();
+                    if (ignorableDepth < 0) sb.Append(c);
+                    i++;
+                    continue;
+            }
+        }
+
+        FlushBytes();
+        // Collapse excessive blank lines produced by \par markers.
+        var result = System.Text.RegularExpressions.Regex.Replace(sb.ToString(), @"\n{3,}", "\n\n");
+        return result.Trim();
+    }
+}
 internal sealed class FontPreviewer : IPreviewer
 {
     private static readonly HashSet<string> Exts = new(StringComparer.OrdinalIgnoreCase)
@@ -383,71 +554,57 @@ internal sealed class FontPreviewer : IPreviewer
     private static uint ReadU32BE(byte[] b, int i) => (uint)((b[i] << 24) | (b[i + 1] << 16) | (b[i + 2] << 8) | b[i + 3]);
 }
 
-/// <summary>3D models: parse mesh statistics from ASCII/binary formats where feasible.</summary>
+/// <summary>3D models: parse the geometry and hand it to the WebGL viewport.</summary>
 internal sealed class Model3DPreviewer : IPreviewer
 {
     public bool CanHandle(FileItem item) => item.Type.Kind == FileKind.Model3D;
 
-    public async Task<PreviewResult> PreviewAsync(FileItem item, CancellationToken ct)
+    public Task<PreviewResult> PreviewAsync(FileItem item, CancellationToken ct)
     {
-        var info = new List<InfoRow>();
+        ct.ThrowIfCancellationRequested();
         var ext = item.Extension.ToLowerInvariant();
+        Mesh3D? mesh;
         try
         {
-            if (ext is ".stl" or ".obj" or ".ply" or ".off" or ".gcode" or ".amf" or ".dae" or ".3mf")
-            {
-                var text = await ZipText.ReadTextAsync(item.FullPath, ct, 8 * 1024 * 1024);
-                var lines = text.Split('\n');
-                int vertices = 0, faces = 0, normals = 0;
-                foreach (var line in lines)
-                {
-                    if (line.StartsWith("vertex ", StringComparison.OrdinalIgnoreCase) || line.StartsWith("v ", StringComparison.OrdinalIgnoreCase)) vertices++;
-                    else if (line.StartsWith("facet ", StringComparison.OrdinalIgnoreCase) || line.StartsWith("f ", StringComparison.OrdinalIgnoreCase) || line.StartsWith("3 ", StringComparison.Ordinal)) faces++;
-                    else if (line.StartsWith("vn ", StringComparison.OrdinalIgnoreCase)) normals++;
-                }
-                if (ext == ".stl" && vertices == 0 && faces == 0)
-                {
-                    using var fs = new FileStream(item.FullPath, FileMode.Open, FileAccess.Read, FileShare.ReadWrite);
-                    var hdr = new byte[84];
-                    if (await fs.ReadAsync(hdr, 0, 84) == 84)
-                        faces = BitConverter.ToInt32(hdr, 80);
-                }
-
-                if (ext == ".gcode")
-                {
-                    int moves = lines.Count(l => l.TrimStart().StartsWith("G1", StringComparison.OrdinalIgnoreCase) ||
-                                                  l.TrimStart().StartsWith("G0", StringComparison.OrdinalIgnoreCase));
-                    int layers = lines.Count(l => l.Contains("LAYER", StringComparison.OrdinalIgnoreCase));
-                    info.Add(new InfoRow("移动指令", moves.ToString("N0")));
-                    if (layers > 0) info.Add(new InfoRow("层数标记", layers.ToString("N0")));
-                    info.Add(new InfoRow("解析方式", "GCODE 打印路径统计"));
-                }
-                else
-                {
-                    info.Add(new InfoRow("顶点", vertices.ToString("N0")));
-                    info.Add(new InfoRow("面 / 三角形", faces.ToString("N0")));
-                    if (normals > 0) info.Add(new InfoRow("法线", normals.ToString("N0")));
-                    info.Add(new InfoRow("解析方式", "文本/二进制网格统计"));
-                }
-            }
-            else if (ext is ".glb" or ".gltf" or ".fbx" or ".usdz" or ".usd" or ".3ds")
-            {
-                info.Add(new InfoRow("容器", ext.TrimStart('.').ToUpperInvariant()));
-                info.Add(new InfoRow("说明", "二进制场景格式，当前提取文件级信息"));
-            }
+            mesh = MeshLoader.Load(item.FullPath, ext);
         }
-        catch (Exception ex) { info.Add(new InfoRow("解析", ex.Message)); }
+        catch (Exception ex)
+        {
+            return Task.FromResult(PreviewResult.Placeholder(item, $"无法解析该 3D 模型：{ex.Message}"));
+        }
 
-        info.Add(new InfoRow("提示", "完整三维可视化需要 WebGL 渲染视口，暂以模型信息呈现。"));
+        if (mesh is null || (mesh.Positions.Length == 0 && mesh.Paths.Count == 0))
+        {
+            return Task.FromResult(PreviewResult.Placeholder(item,
+                $"该 {item.Type.Label} 文件使用二进制场景格式，暂不支持直接解析几何数据。可用默认应用打开查看。"));
+        }
 
-        return new PreviewResult
+        var info = new List<InfoRow>();
+        bool isPath = mesh.Paths.Count > 0;
+        if (isPath)
+        {
+            int points = mesh.Paths.Sum(p => p.Length / 3);
+            info.Add(new InfoRow("路径点", points.ToString("N0")));
+            info.Add(new InfoRow("类型", "GCODE 打印/加工路径"));
+        }
+        else
+        {
+            info.Add(new InfoRow("顶点", (mesh.Positions.Length / 3).ToString("N0")));
+            info.Add(new InfoRow("三角形", mesh.TriangleCount.ToString("N0")));
+        }
+        info.Add(new InfoRow("包围盒",
+            $"{mesh.MaxX - mesh.MinX:0.##} × {mesh.MaxY - mesh.MinY:0.##} × {mesh.MaxZ - mesh.MinZ:0.##}"));
+        info.Add(new InfoRow("格式", ext.TrimStart('.').ToUpperInvariant()));
+
+        return Task.FromResult(new PreviewResult
         {
             Kind = PreviewKind.Model3D,
             Title = item.Name,
             Subtitle = $"{item.Type.Label} · {item.SizeText}",
+            Mesh = mesh,
             InfoRows = info,
             ModelGlyph = item.Glyph,
-        };
+        });
     }
 }
 

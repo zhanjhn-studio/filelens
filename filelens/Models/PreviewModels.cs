@@ -85,6 +85,9 @@ public sealed class PreviewResult
     public string? FontSample { get; init; }
     public string? ModelGlyph { get; init; }
 
+    /// <summary>Geometry for the WebGL viewport (null when the model can't be parsed).</summary>
+    public Services.Mesh3D? Mesh { get; init; }
+
     /// <summary>
     /// Kept non-null on purpose: x:Bind stops updating a path when a segment
     /// is null, which would leave every preview section at its default Visible.

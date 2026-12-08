@@ -26,6 +26,7 @@ public sealed class PreviewService
             new WebViewPreviewer(),      // PDF / HTML
             new SpreadsheetPreviewer(),  // xlsx / ods / csv
             new WordPreviewer(),         // docx / odt
+            new RtfPreviewer(),          // rtf
             new PresentationPreviewer(),// pptx / odp
             new EbookPreviewer(),        // epub (before generic ZIP)
             new EmailPreviewer(),        // eml
@@ -156,7 +157,7 @@ internal sealed class TextPreviewer : IPreviewer
         ".gitignore", ".gitattributes", ".editorconfig", ".asm", ".v", ".sv", ".tf", ".hcl",
         ".jsonl", ".ndjson", ".ipynb", ".makefile", ".dockerfile", ".readme", ".me",
         ".mtl", ".csv-note", ".sub", ".cue", ".tcl", ".awk", ".sed", ".diff", ".patch",
-        ".rtf", ".doc", ".wps", ".ppt", ".pps", ".xls", ".pages", ".numbers", ".key",
+        ".doc", ".wps", ".ppt", ".pps", ".xls", ".pages", ".numbers", ".key",
         ".fb2", ".tex", ".bib", ".rst", ".adoc", ".org",
     };
 

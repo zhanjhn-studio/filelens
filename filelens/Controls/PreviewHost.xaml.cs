@@ -49,7 +49,7 @@ public sealed partial class PreviewHost : UserControl
             PreviewKind.Document => BuildDocument(result),
             PreviewKind.Spreadsheet => BuildSpreadsheet(result),
             PreviewKind.Archive => BuildArchive(result),
-            PreviewKind.Model3D => BuildInfo(result, "\uE809"),
+            PreviewKind.Model3D => await BuildModel3DAsync(result),
             PreviewKind.Font => BuildFont(result),
             PreviewKind.Email => BuildEmail(result),
             PreviewKind.Database => BuildDatabase(result),
@@ -262,13 +262,170 @@ public sealed partial class PreviewHost : UserControl
         return WrapCard(root);
     }
 
-    private static UIElement BuildInfo(PreviewResult r, string glyph)
+    // ── 3D viewport (WebGL through WebView2) ──────────────────────
+    private async Task<UIElement> BuildModel3DAsync(PreviewResult r)
     {
-        var root = new StackPanel { Spacing = 12, HorizontalAlignment = HorizontalAlignment.Center, Margin = new Thickness(0, 24, 0, 0) };
-        root.Children.Add(new FontIcon { Glyph = glyph, FontSize = 44, Foreground = Brush("TextFillColorSecondaryBrush"), HorizontalAlignment = HorizontalAlignment.Center });
-        if (r.InfoRows is not null) root.Children.Add(BuildInfoGrid(r.InfoRows));
-        return WrapCard(root);
+        var root = new StackPanel { Spacing = 10 };
+
+        var toolbar = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6 };
+        var wire = MakeButton("\uE809", "线框模式");
+        var reset = MakeButton("\uE72C", "重置视角");
+        toolbar.Children.Add(wire);
+        toolbar.Children.Add(reset);
+
+        var viewport = new WebView2
+        {
+            MinHeight = 460,
+            HorizontalAlignment = HorizontalAlignment.Stretch,
+        };
+        var frame = new Border
+        {
+            CornerRadius = new CornerRadius(10),
+            Background = Brush("ControlFillColorSecondaryBrush"),
+            Child = viewport,
+            MinHeight = 460,
+        };
+
+        root.Children.Add(toolbar);
+        root.Children.Add(frame);
+
+        if (r.InfoRows is { Count: > 0 })
+        {
+            var info = new Border
+            {
+                Background = Brush("CardBackgroundFillColorDefaultBrush"),
+                CornerRadius = new CornerRadius(8),
+                Padding = new Thickness(14),
+                Child = BuildInfoGrid(r.InfoRows),
+            };
+            root.Children.Add(info);
+        }
+
+        try
+        {
+            await viewport.EnsureCoreWebView2Async();
+            var core = viewport.CoreWebView2;
+            core.Settings.AreDevToolsEnabled = false;
+            core.Settings.AreDefaultContextMenusEnabled = false;
+            core.Settings.IsStatusBarEnabled = false;
+            core.Settings.AreBrowserAcceleratorKeysEnabled = false;
+
+            var html = LoadViewerHtml();
+            var tcs = new TaskCompletionSource<bool>();
+            void OnNav(object? s, Microsoft.Web.WebView2.Core.CoreWebView2NavigationCompletedEventArgs e)
+            {
+                core.NavigationCompleted -= OnNav;
+                tcs.TrySetResult(e.IsSuccess);
+            }
+            core.NavigationCompleted += OnNav;
+            core.NavigateToString(html);
+
+            if (!await tcs.Task) return root;
+
+            if (r.Mesh is not null)
+                await PushMeshAsync(core, r.Mesh);
+
+            wire.Click += async (_, _) =>
+            {
+                try { await core.ExecuteScriptAsync("window.toggleWireframe && window.toggleWireframe()"); }
+                catch { }
+            };
+            reset.Click += async (_, _) =>
+            {
+                try { await core.ExecuteScriptAsync("window.resetView && window.resetView()"); }
+                catch { }
+            };
+        }
+        catch
+        {
+            frame.Child = new TextBlock
+            {
+                Text = "需要 WebView2 运行时才能显示三维视口。",
+                FontSize = 12,
+                TextWrapping = TextWrapping.Wrap,
+                Margin = new Thickness(16),
+                Foreground = Brush("TextFillColorSecondaryBrush"),
+            };
+        }
+
+        return root;
     }
+
+    private static string LoadViewerHtml()
+    {
+        // The viewer ships as Content next to the exe; fall back to an inline
+        // message if it is missing so the panel never renders blank.
+        try
+        {
+            var path = Path.Combine(AppContext.BaseDirectory, "Assets", "viewer3d.html");
+            if (File.Exists(path)) return File.ReadAllText(path);
+        }
+        catch { }
+
+        return "<html><body style=\"font:12px 'Segoe UI';color:#ccc;padding:20px\">" +
+               "三维查看器资源缺失，请重新构建项目。</body></html>";
+    }
+
+    /// <summary>
+    /// Sends the mesh to the WebGL page. Chunked base64 keeps the string small
+    /// enough for ExecuteScriptAsync to handle large models reliably.
+    /// </summary>
+    private static async Task PushMeshAsync(Microsoft.Web.WebView2.Core.CoreWebView2 core, Mesh3D mesh)
+    {
+        var posBytes = new byte[mesh.Positions.Length * 4];
+        Buffer.BlockCopy(mesh.Positions, 0, posBytes, 0, posBytes.Length);
+        var nrmBytes = new byte[mesh.Normals.Length * 4];
+        Buffer.BlockCopy(mesh.Normals, 0, nrmBytes, 0, nrmBytes.Length);
+        var idxBytes = new byte[mesh.Indices.Length * 4];
+        Buffer.BlockCopy(mesh.Indices, 0, idxBytes, 0, idxBytes.Length);
+
+        var paths = mesh.Paths.Select(p =>
+        {
+            var bytes = new byte[p.Length * 4];
+            Buffer.BlockCopy(p, 0, bytes, 0, bytes.Length);
+            return Convert.ToBase64String(bytes);
+        }).ToList();
+
+        var stats = mesh.Paths.Count > 0
+            ? $"{mesh.Paths.Sum(p => p.Length / 3):N0} 路径点"
+            : $"{mesh.Positions.Length / 3:N0} 顶点 · {mesh.TriangleCount:N0} 三角形";
+
+        var payload = System.Text.Json.JsonSerializer.Serialize(new
+        {
+            positions = Convert.ToBase64String(posBytes),
+            normals = Convert.ToBase64String(nrmBytes),
+            indices = Convert.ToBase64String(idxBytes),
+            paths,
+            min = new[] { mesh.MinX, mesh.MinY, mesh.MinZ },
+            max = new[] { mesh.MaxX, mesh.MaxY, mesh.MaxZ },
+            stats,
+        });
+
+        await core.ExecuteScriptAsync(
+            "window.loadMesh && window.loadMesh(" + DecodeScript + "(" + System.Text.Json.JsonSerializer.Serialize(payload) + "))");
+    }
+
+    /// <summary>Decodes the base64 payload inside the page into typed arrays.</summary>
+    private const string DecodeScript = @"(function(payloadJson){
+        var d = JSON.parse(payloadJson);
+        function toF32(b64){
+            var bin = atob(b64), n = bin.length, bytes = new Uint8Array(n);
+            for (var i = 0; i < n; i++) bytes[i] = bin.charCodeAt(i);
+            return new Float32Array(bytes.buffer);
+        }
+        function toU32(b64){
+            var bin = atob(b64), n = bin.length, bytes = new Uint8Array(n);
+            for (var i = 0; i < n; i++) bytes[i] = bin.charCodeAt(i);
+            return new Uint32Array(bytes.buffer);
+        }
+        return {
+            positions: Array.from(toF32(d.positions)),
+            normals: Array.from(toF32(d.normals)),
+            indices: Array.from(toU32(d.indices)),
+            paths: d.paths.map(function(x){ return Array.from(toF32(x)); }),
+            min: d.min, max: d.max, stats: d.stats
+        };
+    })";
 
     private static UIElement BuildInfoGrid(IEnumerable<InfoRow> rows)
     {

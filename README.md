@@ -30,6 +30,7 @@
 - [界面导览](#界面导览)
 - [快捷键](#快捷键)
 - [命令行与系统集成](#命令行与系统集成)
+- [快捷方式与系统集成](#快捷方式与系统集成)
 - [项目结构](#项目结构)
 - [架构设计](#架构设计)
 - [构建与运行](#构建与运行)
@@ -83,7 +84,7 @@
 | `FontPreviewer` | TTF / OTF / WOFF / WOFF2 / TTC | 解析 name 表（家族/样式/完整名），字号滑杆样张 |
 | `DatabasePreviewer` | SQLite / DB | 只读列出表与视图、列结构、前 250 行（系统 `winsqlite3.dll`） |
 | `ArchivePreviewer` | ZIP / TAR / GZ / TGZ / JAR / APK 等 | 列目录（上限 800 条），显示每个条目的大小 |
-| `Model3DPreviewer` | STL / OBJ / PLY / GCODE / AMF 等 | 统计顶点、面、法线或移动指令数 |
+| `Model3DPreviewer` | STL / OBJ / PLY / GLB / glTF / OFF / 3MF / DAE / GCODE | ✅ **WebGL 三维视口**：轨道旋转、滚轮缩放、右键平移、线框模式、地面网格；GCODE 渲染为打印路径 |
 | `SubtitlePreviewer` | SRT / VTT / ASS / SSA | 解析为带时间轴的逐条字幕卡片 |
 | `ImagePreviewer` | JPG / PNG / GIF / WebP / BMP / ICO / TIFF / SVG / AVIF / HEIC / PSD 等 | WIC 解码 + 缩放 / 平移 / 旋转 / 适应窗口 / 背景切换 |
 | `JsonPreviewer` | JSON / JSON5 / JSONC / GeoJSON | 自动缩进格式化；非法 JSON 保留原文 |
@@ -113,7 +114,7 @@
 | 图像 | `jpg` `png` `gif` `webp` `avif` `bmp` `ico` `tiff` `heic` `psd` `svg` `jxl` `dds` | ✅ WIC 解码 + 缩放 / 平移 / 旋转 |
 | 矢量 / 设计稿 | `svg` `ai` `eps` `psb` `xd` `sketch` `fig` | ⚠️ SVG 可渲染，其余仅识别 |
 | 视频 / 音频 | `mp4` `mkv` `mov` `webm` `avi` `wmv` `flv` `ts` `mp3` `wav` `flac` `m4a` `ogg` | ✅ `MediaPlayerElement` 原生播放（依赖系统编解码器） |
-| 3D 模型 | `glb` `gltf` `stl` `obj` `ply` `fbx` `dae` `3ds` `usdz` `3mf` `gcode` | ✅ 网格 / 路径统计；完整三维视口待接入 |
+| 3D 模型 | `glb` `gltf` `stl` `obj` `ply` `off` `3mf` `dae` `gcode` | ✅ WebGL 三维视口（旋转 / 缩放 / 平移 / 线框） |
 | PDF | `pdf` | ✅ 系统 WebView2 查看器 |
 | 文档 | `docx` `docm` `odt` `ott` `doc` `wps` `rtf` | ✅ 段落 / 标题 / 表格文字提取 |
 | 电子表格 | `xlsx` `xlsm` `ods` `csv` `tsv` `xls` | ✅ 多工作表、行列网格（OOXML / ODF 原生解析） |
@@ -188,7 +189,38 @@ filelens.exe "D:\报告\示例.pdf"                    # 尾参数形式（供�
 
 `App.ParseStartPath` 支持 `--path` / `-p` / `--path=` 与裸尾路径四种形式；传入**文件**时会导航到其所在目录并自动选中，传入**文件夹**时直接浏览。
 
-> 右键「打开方式」注册暂未提供；如需接入，把上述路径形式注册到 `HKCU\Software\Classes\*\shell` 即可，不会抢占默认程序。
+> 右键「打开方式」注册由 `scripts/Register-FileLens.ps1` 自动完成，详见下一节。
+
+---
+
+## 快捷方式与系统集成
+
+`scripts/` 目录提供两条一键脚本，全部写入当前用户注册表（`HKCU`），**不需要管理员权限**，也**不会替换你现有的默认程序**。
+
+| 脚本 | 作用 |
+| --- | --- |
+| `安装快捷方式.cmd` | 双击运行：注册右键菜单 + 「打开方式」 + 创建桌面与开始菜单快捷方式 |
+| `移除快捷方式.cmd` | 双击运行：清除上述所有注册与快捷方式 |
+
+也可以直接调用 PowerShell 脚本：
+
+```powershell
+.\scripts\Register-FileLens.ps1 -DesktopShortcut -StartMenu
+.\scripts\Unregister-FileLens.ps1
+```
+
+注册完成后你会得到：
+
+- **桌面快捷方式** `FileLens 万览.lnk`
+- **开始菜单条目** `FileLens 万览`
+- **右键菜单**「用 FileLens 预览」，对任意文件与文件夹生效
+- **「打开方式」列表**：涵盖 28 种常见格式（文本、图像、PDF、音视频、压缩包、3D 模型、字体、字幕、数据库等）
+
+脚本会自动定位最近一次构建的 `filelens.exe`；也可显式指定：
+
+```powershell
+.\scripts\Register-FileLens.ps1 -ExePath 'D:\apps\FileLens\filelens.exe'
+```
 
 ---
 
@@ -199,6 +231,12 @@ filelens/                                  # 仓库根目录
 ├─ filelens.slnx                          # 解决方案（.NET 新格式）
 ├─ README.md                              # 本文档
 ├─ .gitignore                             # 忽略 bin/ obj/ .vs/ 等
+├─ assets/                                # 仓库级品牌资源（logo）
+├─ scripts/                               # 快捷方式与系统集成
+│  ├─ Register-FileLens.ps1               # 注册右键菜单 / 打开方式 / 快捷方式
+│  ├─ Unregister-FileLens.ps1             # 完整撤销
+│  ├─ 安装快捷方式.cmd                     # 双击运行的包装脚本
+│  └─ 移除快捷方式.cmd
 └─ filelens/                              # WinUI 3 项目
    ├─ App.xaml / App.xaml.cs              # 应用入口、全局资源、--path 解析
    ├─ MainWindow.xaml(.cs)                # Mica 窗口、自定义 TitleBar、根 Frame
@@ -348,7 +386,8 @@ filelens\bin\Release\net10.0-windows10.0.26100.0\win-x64\publish\
 - [x] **全格式预览引擎**：媒体、PDF / HTML、Office、EPUB、压缩包、邮件、字体、SQLite、3D、字幕、图片、文本、JSON、十六进制均已接入
 - [x] 原生媒体播放（`MediaPlayerElement`）
 - [x] 图片查看器：缩放、平移、旋转、适应窗口、背景切换
-- [ ] 三维模型可视化视口（当前为网格统计信息，完整 WebGL 视口待接入）
+- [x] 三维模型可视化视口：WebGL 渲染、轨道相机、线框模式、GCODE 路径
+- [x] 快捷方式与系统集成：桌面 / 开始菜单快捷方式、右键菜单、「打开方式」注册
 - [ ] 更完整的 Office 版式还原（页眉页脚、合并单元格、图表、字体度量）
 - [ ] RAR / 7Z / BZ2 / XZ / ZST 解压支持（当前支持 ZIP / TAR / GZip）
 - [ ] 网格视图缩略图（异步缓存，避免阻塞 UI）
@@ -363,9 +402,9 @@ filelens\bin\Release\net10.0-windows10.0.26100.0\win-x64\publish\
 
 ## 已知限制
 
-- **三维模型**：当前提取顶点 / 面 / 路径统计信息，尚无可交互的三维视口
+- **三维模型**：使用 WebGL 实时渲染，支持轨道旋转、滚轮缩放、右键平移、线框模式与地面网格；FBX / USDZ / 3DS 等二进制场景格式暂不支持几何解析
 - **Office 版式**：DOCX / XLSX / PPTX / ODF 提取文字与表格数据，不还原复杂版式、图表、SmartArt 与精确字体度量
-- **压缩格式**：ZIP / TAR / GZip 可列出目录与预览包内条目；RAR / 7Z / BZ2 / XZ / ZST 暂不支持解压
+- **压缩格式**：ZIP / TAR / GZ / TGZ 由托管代码解析；RAR / 7Z / TAR.BZ2 / TAR.XZ 借助系统自带的 `tar.exe`（Windows 10 1809+）；裸 `.bz2` / `.xz` 单文件流无法解压，仅显示文件信息
 - **媒体编解码**：能否播放取决于系统已安装的编解码器；不支持时可用默认应用打开
 - **PDF / HTML**：依赖系统 WebView2 Runtime；HTML 会剥离脚本、表单、iframe 与远程资源
 - **字体样张**：解析 name 表的字体信息，样张使用系统默认字体渲染（WinUI 无法从任意文件路径加载字体）
@@ -399,6 +438,8 @@ filelens\bin\Release\net10.0-windows10.0.26100.0\win-x64\publish\
 | 数据 | 自实现 `Observable` / `INotifyPropertyChanged`，`ObservableCollection<T>` |
 | 文件 | `System.IO` + `System.IO.Compression` + `System.Formats.Tar` + `Windows.Storage`（WIC）+ `Windows.Storage.Pickers` |
 | 媒体 / 网页 | `MediaPlayerElement` + `WebView2`（系统运行时，无第三方前端资产） |
+| 三维 | WebView2 + 原生 WebGL 着色器（自写轨道相机与 Phong 光照，无 three.js 依赖） |
+| 压缩 | `System.IO.Compression` + `System.Formats.Tar` + 系统 `tar.exe`（RAR / 7Z / BZ2 / XZ） |
 | 数据库 | 系统 `winsqlite3.dll` P/Invoke 只读绑定 |
 | 序列化 / 解析 | `System.Text.Json`、`System.Xml.Linq` |
 | 部署 | 免打包（`WindowsPackageType=None`）+ 可选 MSIX、三平台发布配置 |
