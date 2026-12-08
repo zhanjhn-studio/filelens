@@ -58,12 +58,9 @@ $AppDir  = Split-Path $ExePath -Parent
 $Icon    = Join-Path $AppDir 'Assets\AppIcon.ico'
 if (-not (Test-Path $Icon)) { $Icon = $ExePath }
 
-# Shell entries use the built-in Windows "preview" (magnifier) glyph rather
-# than the product logo, so the context menu reads as an action, not a brand.
-$PreviewIconDll = Join-Path $env:SystemRoot 'System32\imageres.dll'
-$PreviewIconRef = "$PreviewIconDll,-166"
-# Fall back to the app icon only when the system image library is unavailable.
-if (-not (Test-Path $PreviewIconDll)) { $PreviewIconRef = "$Icon,0" }
+# Shell entries use FileLens' own lens-and-cubes mark: it reads as a preview
+# tool while staying recognisable, unlike a generic system magnifier.
+$PreviewIconRef = "$Icon,0"
 
 Write-Host "FileLens     : $ExePath"
 Write-Host "图标         : $Icon"
@@ -78,7 +75,7 @@ Set-ItemProperty -Path $root -Name '(Default)'   -Value 'FileLens 万览'
 Set-ItemProperty -Path $root -Name 'FriendlyTypeName' -Value 'FileLens 万览'
 
 New-Item -Path "$root\DefaultIcon" -Force | Out-Null
-Set-ItemProperty -Path "$root\DefaultIcon" -Name '(Default)' -Value "$Icon,0"
+Set-ItemProperty -Path "$root\DefaultIcon" -Name '(Default)' -Value $PreviewIconRef
 
 New-Item -Path "$root\shell\open\command" -Force | Out-Null
 Set-ItemProperty -Path "$root\shell\open\command" -Name '(Default)' -Value "`"$ExePath`" `"%1`""

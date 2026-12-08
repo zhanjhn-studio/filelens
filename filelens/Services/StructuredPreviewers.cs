@@ -330,6 +330,32 @@ internal sealed class EmailPreviewer : IPreviewer
     }
 }
 
+/// <summary>Markdown: render to HTML and show the formatted document.</summary>
+internal sealed class MarkdownPreviewer : IPreviewer
+{
+    private static readonly HashSet<string> Exts = new(StringComparer.OrdinalIgnoreCase)
+    { ".md", ".markdown", ".mdown", ".mkd", ".mkdn", ".mdx", ".rmd", ".qmd" };
+
+    public bool CanHandle(FileItem item) => Exts.Contains(item.Extension);
+
+    public async Task<PreviewResult> PreviewAsync(FileItem item, CancellationToken ct)
+    {
+        var source = await ZipText.ReadTextAsync(item.FullPath, ct, 4 * 1024 * 1024);
+        var html = MarkdownRenderer.ToHtml(source, item.Name);
+
+        int words = source.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries).Length;
+
+        return new PreviewResult
+        {
+            Kind = PreviewKind.WebView,
+            Title = item.Name,
+            Subtitle = $"Markdown · 已排版 · {words:N0} 词 · {item.SizeText}",
+            WebViewHtml = html,
+            MediaPath = item.FullPath,
+        };
+    }
+}
+
 /// <summary>RTF: strip control words and decode escaped characters into readable text.</summary>
 internal sealed class RtfPreviewer : IPreviewer
 {

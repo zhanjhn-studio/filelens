@@ -27,6 +27,7 @@ public sealed class PreviewService
             new SpreadsheetPreviewer(),  // xlsx / ods / csv
             new WordPreviewer(),         // docx / odt
             new RtfPreviewer(),          // rtf
+            new MarkdownPreviewer(),     // md -> rendered HTML
             new PresentationPreviewer(),// pptx / odp
             new EbookPreviewer(),        // epub (before generic ZIP)
             new EmailPreviewer(),        // eml

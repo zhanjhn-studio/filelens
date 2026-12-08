@@ -12,9 +12,11 @@ public partial class App : Application
 
     /// <summary>
     /// A file or folder passed on the command line / "Open with".
-    /// MainPage uses it to jump straight to that location on first load.
     /// </summary>
     public static string? StartPath { get; private set; }
+
+    /// <summary>True when launched straight at a file, which opens a viewer window.</summary>
+    public static bool StartIsFile { get; private set; }
 
     public App()
     {
@@ -24,7 +26,14 @@ public partial class App : Application
     protected override void OnLaunched(Microsoft.UI.Xaml.LaunchActivatedEventArgs args)
     {
         StartPath = ParseStartPath(Environment.GetCommandLineArgs());
-        _window = new MainWindow();
+        StartIsFile = StartPath is not null && File.Exists(StartPath);
+
+        // Opening a single file (default handler, "Open with", shortcut drop)
+        // shows a dedicated viewer window instead of the browsing shell.
+        _window = StartIsFile
+            ? new ViewerWindow(StartPath!)
+            : new MainWindow();
+
         _window.Activate();
     }
 
