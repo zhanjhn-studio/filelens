@@ -85,6 +85,27 @@ public sealed partial class MainPage : Page
             await ViewModel.NavigateToAsync(crumb.Path);
     }
 
+    /// <summary>BreadcrumbBar click: Item is the BreadcrumbItem for that segment.</summary>
+    private async void PathBreadcrumb_ItemClicked(BreadcrumbBar sender, BreadcrumbBarItemClickedEventArgs args)
+    {
+        if (args.Item is BreadcrumbItem crumb)
+            await ViewModel.NavigateToAsync(crumb.Path);
+    }
+
+    private void Sort_Click(object sender, RoutedEventArgs e)
+    {
+        if (sender is MenuFlyoutItem item && item.Tag is string tag &&
+            Enum.TryParse<SortMode>(tag, out var mode))
+        {
+            ViewModel.SortMode = mode;
+        }
+    }
+
+    private void TypeSelector_SelectionChanged(SelectorBar sender, SelectorBarSelectionChangedEventArgs args)
+    {
+        ViewModel.TypeFilter = sender.SelectedItem?.Tag as string ?? "";
+    }
+
     // ── File list ───────────────────────────────────────────────────
     private async void FileList_DoubleTapped(object sender, DoubleTappedRoutedEventArgs e)
     {
@@ -92,18 +113,20 @@ public sealed partial class MainPage : Page
         else if ((sender as GridView)?.SelectedItem is FileItem b) await ViewModel.OpenAsync(b);
     }
 
-    private void SearchBox_KeyDown(object sender, KeyRoutedEventArgs e)
+    private void SearchBox_TextChanged(AutoSuggestBox sender, AutoSuggestBoxTextChangedEventArgs args)
     {
-        if (e.Key == Windows.System.VirtualKey.Enter)
+        // Live filtering happens through the bound SearchText property.
+        if (args.Reason == AutoSuggestionBoxTextChangeReason.UserInput ||
+            args.Reason == AutoSuggestionBoxTextChangeReason.ProgrammaticChange)
         {
-            _ = ViewModel.SearchRecursiveAsync();
-            e.Handled = true;
+            ViewModel.SearchText = sender.Text;
         }
-        else if (e.Key == Windows.System.VirtualKey.Escape)
-        {
-            ViewModel.ClearSearch();
-            e.Handled = true;
-        }
+    }
+
+    private void SearchBox_QuerySubmitted(AutoSuggestBox sender, AutoSuggestBoxQuerySubmittedEventArgs args)
+    {
+        ViewModel.SearchText = sender.Text;
+        _ = ViewModel.SearchRecursiveAsync();
     }
 
     private void ClearSearch_Click(object sender, RoutedEventArgs e) => ViewModel.ClearSearch();

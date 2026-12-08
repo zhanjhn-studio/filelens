@@ -41,16 +41,37 @@ public partial class App : Application
     {
         for (int i = 1; i < argv.Length; i++)
         {
-            var a = argv[i];
+            var a = (argv[i] ?? "").Trim();
+            if (a.Length == 0) continue;
+
             if (a is "--path" or "-p" && i + 1 < argv.Length)
-                return argv[++i];
+                return Unquote(argv[++i]);
+
             if (a.StartsWith("--path=", StringComparison.OrdinalIgnoreCase))
-                return a[7..].Trim('"');
-            // Bare trailing argument: treat as a file/folder path (Open with).
-            if (i == argv.Length - 1 && !a.StartsWith('-') &&
-                (File.Exists(a) || Directory.Exists(a)))
-                return a;
+                return Unquote(a[7..]);
+
+            // Explorer sometimes hands over a quoted path, a file:// URI, or a
+            // relative path (e.g. launched from a shortcut's working dir).
+            if (a.StartsWith('-')) continue;
+
+            var candidate = Unquote(a);
+            if (candidate.StartsWith("file://", StringComparison.OrdinalIgnoreCase) &&
+                Uri.TryCreate(candidate, UriKind.Absolute, out var uri) && uri.IsFile)
+                candidate = uri.LocalPath;
+
+            try { candidate = Path.GetFullPath(candidate); } catch { }
+
+            if (File.Exists(candidate) || Directory.Exists(candidate))
+                return candidate;
         }
         return null;
+    }
+
+    /// <summary>Strips surrounding quotes and stray whitespace from an argument.</summary>
+    private static string Unquote(string? raw)
+    {
+        var s = (raw ?? "").Trim();
+        if (s.Length >= 2 && s[0] == '"' && s[^1] == '"') s = s[1..^1];
+        return s.Trim().Trim('"');
     }
 }

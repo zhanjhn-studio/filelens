@@ -97,17 +97,40 @@ Set-ItemProperty -Path $caps -Name 'ApplicationIcon'    -Value $PreviewIconRef
 
 New-Item -Path "$caps\FileAssociations" -Force | Out-Null
 # Formats FileLens renders natively, plus a few generic text ones.
-$associations = @{
-    '.txt'='文本'; '.md'='Markdown'; '.json'='JSON'; '.log'='日志'; '.csv'='CSV'
-    '.png'='PNG 图像'; '.jpg'='JPEG 图像'; '.jpeg'='JPEG 图像'; '.gif'='GIF 图像'
-    '.webp'='WebP 图像'; '.bmp'='位图'; '.ico'='图标'; '.svg'='SVG 矢量图'
-    '.pdf'='PDF 文档'; '.mp4'='视频'; '.mp3'='音频'; '.wav'='音频'
-    '.zip'='压缩包'; '.epub'='电子书'; '.ttf'='字体'; '.otf'='字体'
-    '.stl'='3D 模型'; '.obj'='3D 模型'; '.ply'='3D 模型'; '.glb'='3D 模型'
-    '.gcode'='GCODE'; '.srt'='字幕'; '.sqlite'='SQLite 数据库'
+# The value is the friendly type name shown next to "FileLens 万览".
+$associations = [ordered]@{
+    '.txt'='文本文件'; '.md'='Markdown 文档'; '.markdown'='Markdown 文档'
+    '.json'='JSON 文件'; '.log'='日志文件'; '.csv'='CSV 表格'
+    '.png'='PNG 图像'; '.jpg'='JPEG 图像'; '.jpeg'='JPEG 图像'
+    '.gif'='GIF 图像'; '.webp'='WebP 图像'; '.bmp'='位图'; '.ico'='图标'
+    '.svg'='SVG 矢量图'; '.tif'='TIFF 图像'; '.tiff'='TIFF 图像'
+    '.pdf'='PDF 文档'; '.mp4'='视频'; '.mkv'='视频'; '.mov'='视频'
+    '.mp3'='音频'; '.wav'='音频'; '.flac'='音频'
+    '.zip'='压缩包'; '.rar'='压缩包'; '.7z'='压缩包'; '.tar'='压缩包'; '.gz'='压缩包'
+    '.docx'='Word 文档'; '.xlsx'='Excel 工作簿'; '.pptx'='演示文稿'
+    '.epub'='电子书'; '.html'='网页'; '.htm'='网页'
+    '.ttf'='字体'; '.otf'='字体'
+    '.stl'='3D 模型'; '.obj'='3D 模型'; '.ply'='3D 模型'; '.glb'='3D 模型'; '.gltf'='3D 模型'
+    '.gcode'='GCODE'; '.srt'='字幕'; '.vtt'='字幕'
+    '.sqlite'='SQLite 数据库'; '.db'='数据库'
+    '.eml'='邮件'; '.rtf'='RTF 文档'
 }
+
 foreach ($ext in $associations.Keys) {
     Set-ItemProperty -Path "$caps\FileAssociations" -Name $ext -Value $progId
+
+    # Registering under the extension's OpenWithProgids is what actually makes
+    # FileLens appear in the "Open with" list for that type. Without it the
+    # entry only exists in the abstract and Explorer never offers it.
+    $extKey = "HKCU:\Software\Classes\$ext"
+    New-Item -Path $extKey -Force | Out-Null
+    $openWith = Join-Path $extKey 'OpenWithProgids'
+    New-Item -Path $openWith -Force | Out-Null
+    # An empty REG_NONE value is the documented marker for this list.
+    if (-not (Get-Item $openWith).GetValueNames().Contains($progId)) {
+        New-ItemProperty -Path $openWith -Name $progId -PropertyType None `
+            -Value ([byte[]]@()) -Force | Out-Null
+    }
 }
 
 $appReg = 'HKCU:\Software\RegisteredApplications'

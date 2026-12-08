@@ -9,7 +9,26 @@ namespace filelens.ViewModels;
 
 public enum ViewMode { List, Grid }
 
-public sealed record BreadcrumbItem(string Name, string Path);
+/// <summary>Ordering applied to the file list.</summary>
+public enum SortMode
+{
+    NameAscending,
+    NameDescending,
+    SizeLargest,
+    SizeSmallest,
+    Newest,
+    Oldest,
+    Type,
+}
+
+public sealed record BreadcrumbItem(string Name, string Path)
+{
+    /// <summary>
+    /// BreadcrumbBar renders items by ToString(), so return the segment name.
+    /// Without this the bar shows the raw record dump.
+    /// </summary>
+    public override string ToString() => Name;
+}
 
 public sealed class MainViewModel : Observable
 {
@@ -58,6 +77,31 @@ public sealed class MainViewModel : Observable
     {
         get => _viewMode;
         set => Set(ref _viewMode, value);
+    }
+
+    private SortMode _sortMode = SortMode.NameAscending;
+    public SortMode SortMode
+    {
+        get => _sortMode;
+        set
+        {
+            if (Set(ref _sortMode, value))
+            {
+                OnPropertyChanged(nameof(SortModeLabel));
+                ApplyFilter();
+            }
+        }
+    }
+
+    private string _typeFilter = "";
+    /// <summary>Empty means "all"; otherwise a chip name such as Images.</summary>
+    public string TypeFilter
+    {
+        get => _typeFilter;
+        set
+        {
+            if (Set(ref _typeFilter, value ?? "")) ApplyFilter();
+        }
     }
 
     private bool _isLoading;
@@ -246,14 +290,72 @@ public sealed class MainViewModel : Observable
         if (!IsRecursiveSearch && !string.IsNullOrEmpty(q))
             source = source.Where(i => i.Name.Contains(q, StringComparison.OrdinalIgnoreCase));
 
-        var ordered = source
-            .OrderByDescending(i => i.IsDirectory)
-            .ThenBy(i => i.Name, StringComparer.CurrentCultureIgnoreCase)
-            .ToList();
+        // Optional type filter driven by the SelectorBar in the command area.
+        if (TypeFilter is { Length: > 0 })
+            source = source.Where(i => MatchesTypeFilter(i, TypeFilter));
+
+        // Folders always sort first unless the user asked for a flat sort.
+        IEnumerable<FileItem> ordered = SortMode switch
+        {
+            SortMode.NameDescending => source.OrderByDescending(i => i.IsDirectory)
+                                             .ThenByDescending(i => i.Name, StringComparer.CurrentCultureIgnoreCase),
+            SortMode.SizeLargest => source.OrderByDescending(i => i.IsDirectory)
+                                          .ThenByDescending(i => i.Size),
+            SortMode.SizeSmallest => source.OrderByDescending(i => i.IsDirectory)
+                                           .ThenBy(i => i.Size),
+            SortMode.Newest => source.OrderByDescending(i => i.IsDirectory)
+                                     .ThenByDescending(i => i.Modified),
+            SortMode.Oldest => source.OrderByDescending(i => i.IsDirectory)
+                                     .ThenBy(i => i.Modified),
+            SortMode.Type => source.OrderByDescending(i => i.IsDirectory)
+                                   .ThenBy(i => i.Type.Label, StringComparer.CurrentCultureIgnoreCase)
+                                   .ThenBy(i => i.Name, StringComparer.CurrentCultureIgnoreCase),
+            _ => source.OrderByDescending(i => i.IsDirectory)
+                       .ThenBy(i => i.Name, StringComparer.CurrentCultureIgnoreCase),
+        };
 
         FilteredItems.Clear();
         foreach (var i in ordered) FilteredItems.Add(i);
         OnPropertyChanged(nameof(HasNoItems));
+        OnPropertyChanged(nameof(ResultSummary));
+    }
+
+    /// <summary>True when the item belongs to the selected type chip.</summary>
+    private static bool MatchesTypeFilter(FileItem item, string filter) => filter switch
+    {
+        "Images" => item.Type.Kind == FileKind.Image,
+        "Documents" => item.Type.Kind is FileKind.Word or FileKind.Pdf or FileKind.Ebook,
+        "Sheets" => item.Type.Kind is FileKind.Excel,
+        "Media" => item.Type.Kind is FileKind.Video or FileKind.Audio,
+        "Models" => item.Type.Kind == FileKind.Model3D,
+        "Archives" => item.Type.Kind == FileKind.Archive,
+        "Code" => item.Type.Kind is FileKind.Code or FileKind.Text or FileKind.Markdown,
+        _ => true,
+    };
+
+    /// <summary>Cycle order used by the sort button / menu.</summary>
+    public string SortModeLabel => SortMode switch
+    {
+        SortMode.NameDescending => "名称（Z→A）",
+        SortMode.SizeLargest => "大小（大→小）",
+        SortMode.SizeSmallest => "大小（小→大）",
+        SortMode.Newest => "修改时间（新→旧）",
+        SortMode.Oldest => "修改时间（旧→新）",
+        SortMode.Type => "类型",
+        _ => "名称（A→Z）",
+    };
+
+    public string ResultSummary
+    {
+        get
+        {
+            int files = FilteredItems.Count(i => !i.IsDirectory);
+            int dirs = FilteredItems.Count(i => i.IsDirectory);
+            if (dirs == 0 && files == 0) return "没有匹配的项目";
+            if (dirs == 0) return $"{files} 个文件";
+            if (files == 0) return $"{dirs} 个文件夹";
+            return $"{dirs} 个文件夹 · {files} 个文件";
+        }
     }
 
     public void SelectRelative(int delta)

@@ -215,19 +215,66 @@ public sealed partial class PreviewHost : UserControl
     private UIElement BuildMedia(PreviewResult r)
     {
         var root = new StackPanel { Spacing = 10 };
-        var source = Windows.Media.Core.MediaSource.CreateFromUri(new Uri(r.MediaPath!, UriKind.Absolute));
-        _player = new Windows.Media.Playback.MediaPlayer { Source = source };
+
+        var source = Windows.Media.Core.MediaSource.CreateFromUri(
+            new Uri(r.MediaPath!, UriKind.Absolute));
+
+        // The element owns the visual surface; the player owns decoding.
+        // Only the element gets Source, otherwise the two disagree and the
+        // video area stays black.
+        _player = new Windows.Media.Playback.MediaPlayer
+        {
+            AutoPlay = false,
+            Source = source,
+        };
 
         _media = new MediaPlayerElement
         {
-            Source = source,
             AreTransportControlsEnabled = true,
             AutoPlay = false,
-            MinHeight = r.IsAudio ? 100 : 360,
-            MaxHeight = r.IsAudio ? 140 : 620,
+            Stretch = Stretch.Uniform,
+            MinHeight = r.IsAudio ? 96 : 380,
+            MaxHeight = r.IsAudio ? 150 : 640,
         };
+
+        // Attaching the player after creation is what actually binds the
+        // surface; assigning Source directly leaves the frame unrendered on
+        // unpackaged apps.
+        _media.SetMediaPlayer(_player);
         _media.TransportControls.IsCompact = r.IsAudio;
+
+        // Render the first frame without waiting for a click, and surface a
+        // readable message if the file cannot be decoded at all.
+        var hint = new TextBlock
+        {
+            FontSize = 11,
+            TextWrapping = TextWrapping.Wrap,
+            Foreground = Brush("TextFillColorTertiaryBrush"),
+            Visibility = Visibility.Collapsed,
+        };
+
+        _player.MediaOpened += (_, _) =>
+        {
+            hint.Visibility = Visibility.Collapsed;
+            _player.Play();
+            _player.Pause();
+            _player.PlaybackSession.Position = TimeSpan.Zero;
+        };
+        _player.MediaFailed += (_, e) =>
+        {
+            hint.Text = $"无法播放此文件：{e.ErrorMessage}";
+            hint.Visibility = Visibility.Visible;
+        };
+
         root.Children.Add(_media);
+        root.Children.Add(hint);
+
+        // Start playback once the element is in the tree so the frame shows.
+        _media.Loaded += (_, _) =>
+        {
+            try { _player.Play(); } catch { }
+        };
+
         return root;
     }
 
