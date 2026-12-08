@@ -14,9 +14,7 @@
 
 <br />
 
-> **v2.0 架构重写**：本版本从 0 用 **WinUI 3 / Windows App SDK** 重写，取代了早期的 Python + 浏览器方案。
-> 不再需要 Python 环境、不再启动本地 HTTP 服务、不再调用默认浏览器 —— 一个原生窗口完成全部工作。
-> 旧的 Python + Web 实现完整保留在 Git 历史中（见 `14a8268` / `7d0ae17`），随时可回溯。
+> **本地优先 · 原生体验**：基于 WinUI 3 / Windows App SDK 构建，单个原生窗口完成浏览、搜索、预览与详情；所有文件只在本机流转。
 
 </div>
 
@@ -24,7 +22,6 @@
 
 ## 目录
 
-- [为什么重写](#为什么重写)
 - [设计原则](#设计原则)
 - [功能一览](#功能一览)
 - [格式支持矩阵](#格式支持矩阵)
@@ -41,26 +38,6 @@
 - [技术栈](#技术栈)
 - [贡献](#贡献)
 - [许可证](#许可证)
-
----
-
-## 为什么重写
-
-早期版本是一个本地 Python HTTP 服务 + 浏览器前端：功能覆盖很广，但启动链路长（服务进程 → 端口 → 令牌 → 浏览器），Windows 集成也始终隔着一层。
-
-这一版把**应用外壳**彻底原生化。但有一条务实的边界：
-
-> 原项目 90% 的价值在 `web/vendor/` 下那套离线预览引擎 —— Three.js、SheetJS、docx-preview、pdf.js、libarchive-WASM 等，撑起了 330 多种格式。用 C#/XAML 从零复刻这些渲染器既不现实也不划算。
-
-因此采用**分层策略**，而不是简单粗暴地"全部重写"：
-
-| 层 | 做法 | 理由 |
-| --- | --- | --- |
-| **壳（原生 WinUI）** | 窗口、导航、列表、搜索、详情、主题、拖放、文件关联 | 重写收益最大：更快的启动、真正的 Fluent 质感、原生系统集成 |
-| **预览（可插拔）** | 定义 `IPreviewer` 接口；原生擅长的格式直接 C# 实现 | 图片、文本、JSON、十六进制用原生做，质量不输甚至更好 |
-| **复杂格式（预留）** | 保留接口与降级说明，后续挂 WebView2 复用原 JS 引擎 | 不丢掉已有的引擎积累，需要时一次性拿回 PDF / Office / 3D |
-
-结果：**零 Python 依赖、零 HTTP 服务、零浏览器、零外部 CDN**。
 
 ---
 
@@ -96,7 +73,7 @@
 | `JsonPreviewer` | `.json` / `.json5` / `.jsonc` / `.geojson` | 自动缩进格式化；非法 JSON 保留原文；支持注释与尾逗号 |
 | `TextPreviewer` | 文本、Markdown、代码、配置、字幕、日志等 90+ 扩展名 | 自动探测 BOM 编码（UTF-8 / UTF-16 LE / BE），显示行数，上限 2 MB |
 | `HexPreviewer` | 任意其他二进制文件 | 十六进制 + ASCII 对照，安全读取前 64 KB |
-| `Placeholder` | 尚未移植的格式 | 显示文件族图标与具体原因说明 |
+| `Placeholder` | 其余格式 | 显示文件族图标与具体说明 |
 
 > 文本与 JSON 预览支持选择复制；所有预览均带标题、类型、大小等上下文信息。
 
@@ -121,10 +98,10 @@
 | 矢量 / 设计稿 | `svg` `ai` `eps` `psb` `xd` `sketch` `fig` | ⚠️ 部分可渲染，其余仅识别 |
 | 视频 | `mp4` `mkv` `mov` `webm` `avi` `wmv` `flv` `ts` | 🔜 待接媒体引擎 |
 | 音频 | `mp3` `wav` `flac` `aac` `m4a` `ogg` `opus` `wma` | 🔜 待接媒体引擎 |
-| 3D 模型 | `glb` `gltf` `stl` `obj` `ply` `fbx` `dae` `3ds` `usdz` `3mf` `gcode` | 🔜 待接 WebGL / Three.js |
-| PDF / 文档 | `pdf` `docx` `doc` `rtf` `odt` `wps` | 🔜 待接文档引擎 |
-| 电子表格 | `xlsx` `xls` `ods` `csv` `tsv` | 🔜 待接 SheetJS |
-| 演示文稿 | `pptx` `ppt` `odp` `key` | 🔜 待接演示引擎 |
+| 3D 模型 | `glb` `gltf` `stl` `obj` `ply` `fbx` `dae` `3ds` `usdz` `3mf` `gcode` | 🔜 待接 WebGL 渲染引擎 |
+| PDF / 文档 | `pdf` `docx` `doc` `rtf` `odt` `wps` | 🔜 待接文档渲染引擎 |
+| 电子表格 | `xlsx` `xls` `ods` `csv` `tsv` | 🔜 待接表格解析引擎 |
+| 演示文稿 | `pptx` `ppt` `odp` `key` | 🔜 待接演示渲染引擎 |
 | 电子书 | `epub` `mobi` `azw3` `fb2` `djvu` `cbz` | 🔜 待接阅读器 |
 | 文本 / 代码 | `txt` `md` `log` `json` `yaml` `toml` `xml` `html` `cs` `js` `py` `rs` `go` `sql` … | ✅ 原生（含语法分类） |
 | 字幕 | `srt` `vtt` `ass` `ssa` `sbv` `ttml` | ✅ 按文本预览 |
@@ -191,7 +168,7 @@ filelens.exe "D:\报告\示例.pdf"                    # 尾参数形式（供�
 
 `App.ParseStartPath` 支持 `--path` / `-p` / `--path=` 与裸尾路径四种形式；传入**文件**时会导航到其所在目录并自动选中，传入**文件夹**时直接浏览。
 
-> 当前版本尚未附带右键「打开方式」注册脚本（旧版 `.cmd/.ps1` 已随架构重写移除）。如需接入，把上述路径形式注册到 `HKCU\Software\Classes\*\shell` 即可，不会抢占默认程序。
+> 右键「打开方式」注册暂未提供；如需接入，把上述路径形式注册到 `HKCU\Software\Classes\*\shell` 即可，不会抢占默认程序。
 
 ---
 
@@ -252,7 +229,7 @@ filelens/                                  # 仓库根目录
                                            │ 预留扩展点
                                ┌───────────▼────────────────────┐
                                │  WebView2Previewer (规划中)      │
-                               │  复用 Three.js / SheetJS / pdf.js │
+                               │  承载 WebGL / 文档 / 表格渲染 │
                                └────────────────────────────────┘
 ```
 
@@ -341,12 +318,12 @@ filelens\bin\Release\net10.0-windows10.0.26100.0\win-x64\publish\
 
 按性价比排序，欢迎认领：
 
-- [ ] **接 WebView2 复用原 `web/vendor/` 离线引擎** —— 一次性拿回 PDF / Office / 3D / 压缩包 / EPUB 预览，最大的功能跃迁
+- [ ] **引入 WebView2 承载复杂格式渲染** —— 逐步支持 PDF / Office / 3D / 压缩包 / EPUB 预览，最大的功能跃迁
 - [ ] 原生媒体播放（`MediaPlayerElement`）接管视频与音频
 - [ ] 图片查看器增强：滚轮缩放、拖动平移、适应窗口、1:1、旋转、棋盘格背景
 - [ ] 网格视图缩略图（异步缓存，避免阻塞 UI）
 - [ ] 最近文件、收藏夹、`localStorage` → `ApplicationData` 持久化
-- [ ] 右键「打开方式」注册 / 撤销脚本（替代旧版 `.cmd`）
+- [ ] 右键「打开方式」注册 / 撤销脚本
 - [ ] 语法高亮（当前为等宽字体纯文本，语言字段已预留）
 - [ ] SQLite / 压缩包 / 字体 / 邮件的原生结构化预览
 - [ ] MSIX 正式打包与代码签名、自动更新
@@ -370,7 +347,7 @@ filelens\bin\Release\net10.0-windows10.0.26100.0\win-x64\publish\
 ## 隐私与安全
 
 - 所有文件**只在本机读取**，不上传、不联网、无遥测、无第三方 CDN 依赖
-- 应用**不监听任何端口**（与早期 Python 服务版本不同，不存在本地 HTTP 攻击面）
+- 应用**不监听任何端口**，不存在本地 HTTP 攻击面
 - 不写入用户文件：默认应用打开、资源管理器定位、复制路径均为只读/系统操作
 - 只读访问：所有预览均通过 `FileAccess.Read` + `FileShare.ReadWrite` 打开
 - 无云同步、无账号、无使用统计
@@ -407,8 +384,6 @@ filelens\bin\Release\net10.0-windows10.0.26100.0\win-x64\publish\
 ## 许可证
 
 本仓库目前**未附带项目自身的开源许可证文件**。版权归 zhanjhn-studio 工作室所有；如需开源、商用或二次分发，请先与工作室确认授权条款。
-
-早期 Python + Web 版本使用过的第三方组件许可证（Apache-2.0、SIL OFL 1.1、MIT 等）保存在 Git 历史中的 `licenses/` 目录；当前 WinUI 版本仅依赖微软官方 Windows App SDK 包，不引入第三方前端引擎。
 
 > 💡 建议：确定授权方式后补一个 `LICENSE` 文件（MIT / Apache-2.0 / 专有均可），并把本节与顶部徽章同步更新。
 
