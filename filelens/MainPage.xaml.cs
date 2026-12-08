@@ -58,34 +58,13 @@ public sealed partial class MainPage : Page
     }
 
     /// <summary>
-    /// WinUI 3 cannot reliably resolve a file:// URI inside a packaged app,
-    /// so image sources are opened through StorageFile instead of a converter.
+    /// The preview host composes its own visual tree for each format, so we
+    /// just hand it the result whenever the ViewModel produces a new one.
     /// </summary>
     private async void OnViewModelPropertyChanged(object? sender, PropertyChangedEventArgs e)
     {
         if (e.PropertyName == nameof(MainViewModel.PreviewResult))
-            await UpdateImagePreviewAsync();
-    }
-
-    private async Task UpdateImagePreviewAsync()
-    {
-        PreviewImage.Source = null;
-        var result = ViewModel.PreviewResult;
-        if (result?.Kind != PreviewKind.Image || result.ImagePath is null) return;
-        try
-        {
-            var file = await StorageFile.GetFileFromPathAsync(result.ImagePath);
-            using var stream = await file.OpenAsync(FileAccessMode.Read);
-            var bitmap = new BitmapImage();
-            await bitmap.SetSourceAsync(stream);
-            PreviewImage.Source = bitmap;
-        }
-        catch
-        {
-            // Formats WIC cannot decode (HEIC/PSD/AVIF without a codec) simply
-            // fall back to the placeholder instead of crashing the preview.
-            PreviewImage.Source = null;
-        }
+            await PreviewSurface.RenderAsync(ViewModel.PreviewResult);
     }
 
     // ── Navigation ──────────────────────────────────────────────────

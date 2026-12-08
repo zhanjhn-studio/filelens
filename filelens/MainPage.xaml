@@ -7,7 +7,7 @@
     xmlns:local="using:filelens"
     xmlns:models="using:filelens.Models"
     xmlns:vm="using:filelens.ViewModels"
-    xmlns:svc="using:filelens.Services"
+    xmlns:ctrl="using:filelens.Controls"
     xmlns:conv="using:filelens.Converters"
     xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
     mc:Ignorable="d"
@@ -333,92 +333,10 @@
                     </StackPanel>
                 </Grid>
 
-                <!-- Preview surface -->
-                <Grid Grid.Row="1">
-                    <!-- Empty state -->
-                    <StackPanel HorizontalAlignment="Center" VerticalAlignment="Center" Spacing="12"
-                                Visibility="{x:Bind ViewModel.PreviewResult.Kind, Mode=OneWay, Converter={StaticResource EqualsVis}, ConverterParameter=Empty}">
-                        <FontIcon Glyph="&#xE8B7;" FontSize="52"
-                                  Foreground="{ThemeResource TextFillColorTertiaryBrush}" />
-                        <TextBlock Text="选择一个文件开始预览" FontSize="14"
-                                   Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
-                        <TextBlock Text="图片 · 文本 · 代码 · JSON · 十六进制" FontSize="11"
-                                   Foreground="{ThemeResource TextFillColorTertiaryBrush}" />
-                    </StackPanel>
-
-                    <ScrollViewer Padding="16">
-                        <StackPanel Spacing="8">
-                            <!-- Image -->
-                            <Border CornerRadius="8" Padding="12"
-                                    Background="{ThemeResource CardBackgroundFillColorDefaultBrush}"
-                                    Visibility="{x:Bind ViewModel.PreviewResult.Kind, Mode=OneWay, Converter={StaticResource EqualsVis}, ConverterParameter=Image}">
-                                <Image x:Name="PreviewImage" Stretch="Uniform" MaxHeight="600"
-                                       HorizontalAlignment="Center" />
-                            </Border>
-
-                            <!-- Text / code / json -->
-                            <Border CornerRadius="8" Padding="16"
-                                    Background="{ThemeResource CardBackgroundFillColorDefaultBrush}"
-                                    Visibility="{x:Bind ViewModel.PreviewResult.Kind, Mode=OneWay, Converter={StaticResource EqualsVis}, ConverterParameter=Text}">
-                                <TextBlock Text="{x:Bind ViewModel.PreviewResult.Text, Mode=OneWay}"
-                                           FontFamily="Consolas, Cascadia Mono, monospace" FontSize="12"
-                                           IsTextSelectionEnabled="True" TextWrapping="Wrap" />
-                            </Border>
-                            <Border CornerRadius="8" Padding="16"
-                                    Background="{ThemeResource CardBackgroundFillColorDefaultBrush}"
-                                    Visibility="{x:Bind ViewModel.PreviewResult.Kind, Mode=OneWay, Converter={StaticResource EqualsVis}, ConverterParameter=Code}">
-                                <TextBlock Text="{x:Bind ViewModel.PreviewResult.Text, Mode=OneWay}"
-                                           FontFamily="Consolas, Cascadia Mono, monospace" FontSize="12"
-                                           IsTextSelectionEnabled="True" TextWrapping="NoWrap" />
-                            </Border>
-                            <Border CornerRadius="8" Padding="16"
-                                    Background="{ThemeResource CardBackgroundFillColorDefaultBrush}"
-                                    Visibility="{x:Bind ViewModel.PreviewResult.Kind, Mode=OneWay, Converter={StaticResource EqualsVis}, ConverterParameter=Json}">
-                                <TextBlock Text="{x:Bind ViewModel.PreviewResult.Text, Mode=OneWay}"
-                                           FontFamily="Consolas, Cascadia Mono, monospace" FontSize="12"
-                                           IsTextSelectionEnabled="True" TextWrapping="NoWrap" />
-                            </Border>
-
-                            <!-- Hex -->
-                            <Border CornerRadius="8" Padding="16"
-                                    Background="{ThemeResource CardBackgroundFillColorDefaultBrush}"
-                                    Visibility="{x:Bind ViewModel.PreviewResult.Kind, Mode=OneWay, Converter={StaticResource EqualsVis}, ConverterParameter=Hex}">
-                                <ItemsControl ItemsSource="{x:Bind ViewModel.PreviewResult.HexLines, Mode=OneWay}">
-                                    <ItemsControl.ItemTemplate>
-                                        <DataTemplate x:DataType="svc:HexLine">
-                                            <Grid ColumnSpacing="16">
-                                                <Grid.ColumnDefinitions>
-                                                    <ColumnDefinition Width="70" />
-                                                    <ColumnDefinition Width="380" />
-                                                    <ColumnDefinition Width="*" />
-                                                </Grid.ColumnDefinitions>
-                                                <TextBlock Text="{x:Bind Offset}" FontFamily="Consolas" FontSize="11"
-                                                           Foreground="{ThemeResource TextFillColorTertiaryBrush}" />
-                                                <TextBlock Grid.Column="1" Text="{x:Bind Hex}" FontFamily="Consolas" FontSize="11" />
-                                                <TextBlock Grid.Column="2" Text="{x:Bind Ascii}" FontFamily="Consolas" FontSize="11" />
-                                            </Grid>
-                                        </DataTemplate>
-                                    </ItemsControl.ItemTemplate>
-                                </ItemsControl>
-                            </Border>
-
-                            <!-- Placeholder for formats not yet ported -->
-                            <StackPanel HorizontalAlignment="Center" VerticalAlignment="Center" Spacing="12"
-                                        Margin="0,40"
-                                        Visibility="{x:Bind ViewModel.PreviewResult.Kind, Mode=OneWay, Converter={StaticResource EqualsVis}, ConverterParameter=Placeholder}">
-                                <Border Width="72" Height="72" CornerRadius="18"
-                                        Background="{ThemeResource ControlFillColorSecondaryBrush}">
-                                    <FontIcon Glyph="{x:Bind ViewModel.PreviewResult.Glyph, Mode=OneWay}"
-                                              FontSize="32" HorizontalAlignment="Center" VerticalAlignment="Center"
-                                              Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
-                                </Border>
-                                <TextBlock Text="{x:Bind ViewModel.PreviewResult.Message, Mode=OneWay}"
-                                           FontSize="12" TextAlignment="Center" TextWrapping="Wrap"
-                                           MaxWidth="340" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
-                            </StackPanel>
-                        </StackPanel>
-                    </ScrollViewer>
-                </Grid>
+                <!-- Preview surface: a single host renders every format -->
+                <ScrollViewer Grid.Row="1" Padding="16">
+                    <ctrl:PreviewHost x:Name="PreviewSurface" />
+                </ScrollViewer>
 
                 <!-- Details pane (overlay) -->
                 <Border Grid.Row="0" Grid.RowSpan="2" Padding="16" Width="300"

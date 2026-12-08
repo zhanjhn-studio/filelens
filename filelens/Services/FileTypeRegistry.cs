@@ -81,8 +81,7 @@ public static class FileTypeRegistry
             "conf", "properties", "env", "gradle", "cmake", "makefile", "dockerfile",
             "gitignore", "gitattributes", "editorconfig", "asm", "s", "v", "sv", "vhd",
             "proto", "graphql", "gql", "tf", "hcl", "nix", "el", "clj", "ex", "exs",
-            "erl", "hs", "fs", "fsx", "vb", "pas", "d", "nim", "zig", "sol", "ipynb",
-            "mtl", "obj", "ply-ascii");
+            "erl", "hs", "fs", "fsx", "vb", "pas", "d", "nim", "zig", "sol", "ipynb");
         Add(FileKind.Text, "文本", "txt", "text", "log", "nfo", "readme", "me", "csv-note", "sub", "cue");
         Add(FileKind.Subtitle, "字幕", "srt", "vtt", "ass", "ssa", "sbv", "ttml", "dfxp");
         Add(FileKind.Font, "字体", "ttf", "otf", "woff", "woff2", "ttc", "eot", "pfb", "fon", "fnt", "otc");

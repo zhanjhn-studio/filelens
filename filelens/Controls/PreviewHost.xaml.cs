@@ -1,0 +1,454 @@
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Linq;
+using System.Threading.Tasks;
+using Microsoft.UI;
+using Microsoft.UI.Xaml;
+using Microsoft.UI.Xaml.Controls;
+using Microsoft.UI.Xaml.Media;
+using Microsoft.UI.Xaml.Media.Imaging;
+using Windows.Storage;
+using filelens.Models;
+using filelens.Services;
+
+namespace filelens.Controls;
+
+/// <summary>
+/// Renders any PreviewResult into the preview surface. Built as a UserControl
+/// so the many structured formats (tables, timelines, archives) can be
+/// composed in code while keeping MainPage.xaml small.
+/// </summary>
+public sealed partial class PreviewHost : UserControl
+{
+    private static readonly FontFamily Mono = new("Consolas, Cascadia Mono, monospace");
+
+    private WebView2? _webView;
+    private MediaPlayerElement? _media;
+    private Windows.Media.Playback.MediaPlayer? _player;
+
+    public PreviewHost()
+    {
+        InitializeComponent();
+    }
+
+    public async Task RenderAsync(PreviewResult? result)
+    {
+        ReleaseMedia();
+        _webView = null;
+        HostRoot.Children.Clear();
+        if (result is null) return;
+
+        UIElement? content = result.Kind switch
+        {
+            PreviewKind.Image => await BuildImageAsync(result),
+            PreviewKind.Text or PreviewKind.Code or PreviewKind.Json => BuildText(result),
+            PreviewKind.Hex => BuildHex(result),
+            PreviewKind.Media => BuildMedia(result),
+            PreviewKind.WebView => BuildWebView(result),
+            PreviewKind.Document => BuildDocument(result),
+            PreviewKind.Spreadsheet => BuildSpreadsheet(result),
+            PreviewKind.Archive => BuildArchive(result),
+            PreviewKind.Model3D => BuildInfo(result, "\uE809"),
+            PreviewKind.Font => BuildFont(result),
+            PreviewKind.Email => BuildEmail(result),
+            PreviewKind.Database => BuildDatabase(result),
+            PreviewKind.Subtitle => BuildSubtitle(result),
+            PreviewKind.Placeholder => BuildPlaceholder(result),
+            PreviewKind.Empty => BuildEmpty(),
+            _ => null,
+        };
+
+        if (content is not null) HostRoot.Children.Add(content);
+    }
+
+    // ── Image ───────────────────────────────────────────────────────
+    private async Task<UIElement> BuildImageAsync(PreviewResult r)
+    {
+        var root = new StackPanel { Spacing = 10 };
+        var toolbar = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6 };
+        var zoomOut = MakeButton("\uE108", "缩小");
+        var zoomIn = MakeButton("\uE109", "放大");
+        var fit = MakeButton("\uE9A6", "适应窗口");
+        var rotate = MakeButton("\uE7AD", "旋转 90°");
+        var bg = MakeButton("\uE790", "切换背景");
+        toolbar.Children.Add(zoomOut); toolbar.Children.Add(zoomIn);
+        toolbar.Children.Add(fit); toolbar.Children.Add(rotate); toolbar.Children.Add(bg);
+
+        var border = new Border
+        {
+            CornerRadius = new CornerRadius(8),
+            Padding = new Thickness(12),
+            Background = Brush("CardBackgroundFillColorDefaultBrush"),
+            HorizontalAlignment = HorizontalAlignment.Stretch,
+        };
+        var scroller = new ScrollViewer
+        {
+            ZoomMode = ZoomMode.Enabled,
+            HorizontalScrollBarVisibility = ScrollBarVisibility.Auto,
+            VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
+            MinHeight = 320,
+            MaxHeight = 620,
+        };
+        var image = new Image { Stretch = Stretch.Uniform, HorizontalAlignment = HorizontalAlignment.Center };
+        scroller.Content = image;
+        border.Child = scroller;
+
+        double zoom = 1;
+        double rotation = 0;
+        zoomIn.Click += (_, _) => { zoom = Math.Min(zoom * 1.25, 8); image.Width = 600 * zoom; image.Height = 400 * zoom; };
+        zoomOut.Click += (_, _) => { zoom = Math.Max(zoom / 1.25, 0.15); image.Width = 600 * zoom; image.Height = 400 * zoom; };
+        fit.Click += (_, _) => { image.Width = double.NaN; image.Height = double.NaN; zoom = 1; };
+        rotate.Click += (_, _) => { rotation = (rotation + 90) % 360; image.RenderTransform = new RotateTransform { Angle = rotation, CenterX = 0.5, CenterY = 0.5 }; };
+        bg.Click += (_, _) =>
+        {
+            border.Background = border.Background is SolidColorBrush sb && sb.Color == Colors.White
+                ? Brush("CardBackgroundFillColorDefaultBrush")
+                : new SolidColorBrush(Colors.White);
+        };
+
+        root.Children.Add(toolbar);
+        root.Children.Add(border);
+
+        try
+        {
+            var file = await StorageFile.GetFileFromPathAsync(r.ImagePath!);
+            using var stream = await file.OpenAsync(FileAccessMode.Read);
+            var bitmap = new BitmapImage();
+            await bitmap.SetSourceAsync(stream);
+            image.Source = bitmap;
+        }
+        catch
+        {
+            root.Children.Add(new TextBlock
+            {
+                Text = "系统缺少该图像格式的编解码器，无法解码。",
+                Foreground = Brush("TextFillColorSecondaryBrush"),
+                FontSize = 12,
+            });
+        }
+        return root;
+    }
+
+    // ── Text / hex ──────────────────────────────────────────────────
+    private static UIElement BuildText(PreviewResult r)
+    {
+        var scroll = new ScrollViewer { HorizontalScrollBarVisibility = ScrollBarVisibility.Auto };
+        var tb = new TextBlock
+        {
+            Text = r.Text ?? "",
+            FontFamily = Mono,
+            FontSize = 12,
+            IsTextSelectionEnabled = true,
+            TextWrapping = r.Kind == PreviewKind.Text ? TextWrapping.Wrap : TextWrapping.NoWrap,
+        };
+        scroll.Content = new Border { Child = tb, Padding = new Thickness(16), Background = Brush("CardBackgroundFillColorDefaultBrush"), CornerRadius = new CornerRadius(8) };
+        return scroll;
+    }
+
+    private static UIElement BuildHex(PreviewResult r)
+    {
+        var panel = new StackPanel { Spacing = 0 };
+        foreach (var line in r.HexLines ?? Array.Empty<HexLine>())
+        {
+            var g = new Grid { ColumnSpacing = 16 };
+            g.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(70) });
+            g.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(390) });
+            g.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            AddMono(g, line.Offset, 0, "TextFillColorTertiaryBrush");
+            AddMono(g, line.Hex, 1, null);
+            AddMono(g, line.Ascii, 2, null);
+            panel.Children.Add(g);
+        }
+        return WrapCard(panel);
+    }
+
+    // ── Media ───────────────────────────────────────────────────────
+    private UIElement BuildMedia(PreviewResult r)
+    {
+        var root = new StackPanel { Spacing = 10 };
+        var source = Windows.Media.Core.MediaSource.CreateFromUri(new Uri(r.MediaPath!, UriKind.Absolute));
+        _player = new Windows.Media.Playback.MediaPlayer { Source = source };
+
+        _media = new MediaPlayerElement
+        {
+            Source = source,
+            AreTransportControlsEnabled = true,
+            AutoPlay = false,
+            MinHeight = r.IsAudio ? 100 : 360,
+            MaxHeight = r.IsAudio ? 140 : 620,
+        };
+        _media.TransportControls.IsCompact = r.IsAudio;
+        root.Children.Add(_media);
+        root.Children.Add(new TextBlock
+        {
+            Text = "能否播放取决于系统已安装的编解码器；不支持时可点击右上角「…」用默认应用打开。",
+            FontSize = 11,
+            TextWrapping = TextWrapping.Wrap,
+            Foreground = Brush("TextFillColorTertiaryBrush"),
+        });
+        return root;
+    }
+
+    // ── WebView2 (PDF / sanitised HTML) ─────────────────────────────
+    private UIElement BuildWebView(PreviewResult r)
+    {
+        var root = new Grid { MinHeight = 480 };
+        var note = new TextBlock
+        {
+            Text = r.WebViewHtml is null ? "正在打开 PDF…" : "HTML 已隔离脚本、表单与远程资源",
+            FontSize = 11,
+            Margin = new Thickness(0, 0, 0, 6),
+            Foreground = Brush("TextFillColorTertiaryBrush"),
+        };
+        var grid = new Grid { Margin = new Thickness(0, 20, 0, 0) };
+        root.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+        root.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
+        Grid.SetRow(note, 0); Grid.SetRow(grid, 1);
+        root.Children.Add(note); root.Children.Add(grid);
+
+        _webView = new WebView2 { MinHeight = 440 };
+        grid.Children.Add(_webView);
+        _ = InitWebViewAsync(_webView, r);
+        return root;
+    }
+
+    private static async Task InitWebViewAsync(WebView2 view, PreviewResult r)
+    {
+        try
+        {
+            await view.EnsureCoreWebView2Async();
+            view.CoreWebView2.Settings.AreDevToolsEnabled = false;
+            view.CoreWebView2.Settings.IsScriptEnabled = r.WebViewHtml is null;
+            if (r.WebViewHtml is not null)
+                view.NavigateToString(r.WebViewHtml);
+            else
+                view.CoreWebView2.Navigate(new Uri(r.MediaPath!, UriKind.Absolute).AbsoluteUri);
+        }
+        catch
+        {
+            // WebView2 runtime missing: show a hint in place of the view.
+            view.Visibility = Visibility.Collapsed;
+        }
+    }
+
+    // ── Documents / email / info ────────────────────────────────────
+    private static UIElement BuildDocument(PreviewResult r)
+    {
+        var root = new StackPanel { Spacing = 8 };
+        if (r.InfoRows is { Count: > 0 }) root.Children.Add(BuildInfoGrid(r.InfoRows));
+        foreach (var b in r.DocBlocks ?? Array.Empty<DocBlock>())
+        {
+            root.Children.Add(new TextBlock
+            {
+                Text = b.Text,
+                FontSize = b.Style == "Heading" ? 16 : 13,
+                FontWeight = b.Style == "Heading" ? Microsoft.UI.Text.FontWeights.SemiBold : Microsoft.UI.Text.FontWeights.Normal,
+                TextWrapping = TextWrapping.Wrap,
+                Margin = new Thickness(0, b.Style == "Heading" ? 12 : 2, 0, 2),
+                Foreground = b.Style == "Heading" ? Brush("AccentFillColorDefaultBrush") : Brush("TextFillColorPrimaryBrush"),
+                IsTextSelectionEnabled = true,
+            });
+        }
+        return WrapCard(root);
+    }
+
+    private static UIElement BuildEmail(PreviewResult r)
+    {
+        var root = new StackPanel { Spacing = 10 };
+        if (r.InfoRows is not null) root.Children.Add(BuildInfoGrid(r.InfoRows));
+        root.Children.Add(new TextBlock { Text = "正文", FontSize = 13, FontWeight = Microsoft.UI.Text.FontWeights.SemiBold });
+        root.Children.Add(new TextBlock { Text = r.Text ?? "", TextWrapping = TextWrapping.Wrap, FontSize = 12, IsTextSelectionEnabled = true });
+        return WrapCard(root);
+    }
+
+    private static UIElement BuildInfo(PreviewResult r, string glyph)
+    {
+        var root = new StackPanel { Spacing = 12, HorizontalAlignment = HorizontalAlignment.Center, Margin = new Thickness(0, 24, 0, 0) };
+        root.Children.Add(new FontIcon { Glyph = glyph, FontSize = 44, Foreground = Brush("TextFillColorSecondaryBrush"), HorizontalAlignment = HorizontalAlignment.Center });
+        if (r.InfoRows is not null) root.Children.Add(BuildInfoGrid(r.InfoRows));
+        return WrapCard(root);
+    }
+
+    private static UIElement BuildInfoGrid(IEnumerable<InfoRow> rows)
+    {
+        var grid = new Grid { ColumnSpacing = 16, RowSpacing = 6 };
+        grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(110) });
+        grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        int i = 0;
+        foreach (var row in rows)
+        {
+            grid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+            var k = new TextBlock { Text = row.Label, FontSize = 11, Foreground = Brush("TextFillColorTertiaryBrush") };
+            var v = new TextBlock { Text = row.Value, FontSize = 11, TextWrapping = TextWrapping.Wrap, IsTextSelectionEnabled = true };
+            Grid.SetRow(k, i); Grid.SetColumn(k, 0);
+            Grid.SetRow(v, i); Grid.SetColumn(v, 1);
+            grid.Children.Add(k); grid.Children.Add(v);
+            i++;
+        }
+        return grid;
+    }
+
+    // ── Spreadsheet / database / archive / subtitle ─────────────────
+    private static UIElement BuildSpreadsheet(PreviewResult r)
+    {
+        var root = new StackPanel { Spacing = 10 };
+        foreach (var sheet in r.Sheets ?? Array.Empty<SheetData>())
+        {
+            root.Children.Add(new TextBlock { Text = $"工作表：{sheet.Name}" + (sheet.Truncated ? $"（仅显示前 300 行，共 {sheet.TotalRows} 行）" : ""), FontSize = 13, FontWeight = Microsoft.UI.Text.FontWeights.SemiBold });
+            root.Children.Add(BuildTable(sheet.Headers, sheet.Rows));
+        }
+        return WrapCard(root);
+    }
+
+    private static UIElement BuildDatabase(PreviewResult r)
+    {
+        var root = new StackPanel { Spacing = 12 };
+        foreach (var t in r.DbTables ?? Array.Empty<DbTableData>())
+        {
+            root.Children.Add(new TextBlock { Text = $"表：{t.Name}" + (t.Truncated ? "（前 250 行）" : ""), FontSize = 13, FontWeight = Microsoft.UI.Text.FontWeights.SemiBold });
+            root.Children.Add(BuildTable(t.Columns, t.Rows));
+        }
+        return WrapCard(root);
+    }
+
+    private static UIElement BuildTable(IReadOnlyList<string> headers, IReadOnlyList<IReadOnlyList<string>> rows)
+    {
+        var scroll = new ScrollViewer { HorizontalScrollBarVisibility = ScrollBarVisibility.Auto, MaxHeight = 460 };
+        var grid = new Grid { Padding = new Thickness(1), Background = Brush("DividerStrokeColorDefaultBrush") };
+        int cols = Math.Max(headers.Count, rows.FirstOrDefault()?.Count ?? 0);
+        cols = Math.Min(cols, 40);
+        for (int c = 0; c < cols; c++) grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(140) });
+
+        void AddCell(string text, int row, int col, bool head)
+        {
+            var b = new Border
+            {
+                Background = head ? Brush("ControlFillColorSecondaryBrush") : Brush("CardBackgroundFillColorDefaultBrush"),
+                Padding = new Thickness(6, 4, 6, 4),
+                Margin = new Thickness(0.5),
+            };
+            b.Child = new TextBlock { Text = text, FontSize = 11, TextTrimming = TextTrimming.CharacterEllipsis, FontFamily = Mono, IsTextSelectionEnabled = true };
+            Grid.SetRow(b, row); Grid.SetColumn(b, col);
+            grid.Children.Add(b);
+        }
+
+        grid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+        for (int c = 0; c < cols; c++) AddCell(c < headers.Count ? headers[c] : $"列{c + 1}", 0, c, true);
+        for (int ri = 0; ri < rows.Count; ri++)
+        {
+            grid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+            for (int c = 0; c < cols; c++) AddCell(c < rows[ri].Count ? rows[ri][c] : "", ri + 1, c, false);
+        }
+        scroll.Content = grid;
+        return scroll;
+    }
+
+    private static UIElement BuildArchive(PreviewResult r)
+    {
+        var root = new StackPanel { Spacing = 4 };
+        root.Children.Add(new TextBlock { Text = "包内条目（上限 800）", FontSize = 13, FontWeight = Microsoft.UI.Text.FontWeights.SemiBold, Margin = new Thickness(0, 0, 0, 6) });
+        foreach (var e in r.ArchiveEntries ?? Array.Empty<ArchiveEntry>())
+        {
+            var g = new Grid { ColumnSpacing = 12 };
+            g.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(24) });
+            g.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            g.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(90) });
+            var icon = new FontIcon { Glyph = e.IsDirectory ? "\uE8B7" : "\uE7C3", FontSize = 12, Foreground = Brush("TextFillColorSecondaryBrush") };
+            var name = new TextBlock { Text = e.Path, FontSize = 11, TextTrimming = TextTrimming.CharacterEllipsis, IsTextSelectionEnabled = true };
+            var size = new TextBlock { Text = e.IsDirectory ? "文件夹" : FileItem.FormatSize(e.Size), FontSize = 11, HorizontalAlignment = HorizontalAlignment.Right, Foreground = Brush("TextFillColorTertiaryBrush") };
+            Grid.SetColumn(icon, 0); Grid.SetColumn(name, 1); Grid.SetColumn(size, 2);
+            g.Children.Add(icon); g.Children.Add(name); g.Children.Add(size);
+            root.Children.Add(g);
+        }
+        return WrapCard(root);
+    }
+
+    private static UIElement BuildSubtitle(PreviewResult r)
+    {
+        var root = new StackPanel { Spacing = 6 };
+        foreach (var c in r.SubtitleCues ?? Array.Empty<SubtitleCue>())
+        {
+            var card = new Border { Background = Brush("ControlFillColorSecondaryBrush"), CornerRadius = new CornerRadius(6), Padding = new Thickness(10, 6, 10, 6) };
+            var sp = new StackPanel { Spacing = 3 };
+            sp.Children.Add(new TextBlock { Text = $"#{c.Index}  {c.Time}", FontSize = 10, FontFamily = Mono, Foreground = Brush("TextFillColorTertiaryBrush") });
+            sp.Children.Add(new TextBlock { Text = c.Text, FontSize = 12, TextWrapping = TextWrapping.Wrap, IsTextSelectionEnabled = true });
+            card.Child = sp;
+            root.Children.Add(card);
+        }
+        return WrapCard(root);
+    }
+
+    private static UIElement BuildFont(PreviewResult r)
+    {
+        var root = new StackPanel { Spacing = 14 };
+        if (r.InfoRows is not null) root.Children.Add(BuildInfoGrid(r.InfoRows));
+        var slider = new Slider { Minimum = 14, Maximum = 72, Value = 28, Width = 260, HorizontalAlignment = HorizontalAlignment.Left };
+        var sample = new TextBlock { Text = r.FontSample ?? "", FontSize = 28, TextWrapping = TextWrapping.Wrap };
+        slider.ValueChanged += (_, e) => sample.FontSize = e.NewValue;
+        root.Children.Add(new TextBlock { Text = "字号", FontSize = 11, Foreground = Brush("TextFillColorTertiaryBrush") });
+        root.Children.Add(slider);
+        root.Children.Add(sample);
+        root.Children.Add(new TextBlock { Text = "注：字形样张使用系统默认字体渲染（WinUI 不支持从任意文件路径加载字体文件）。", FontSize = 10, TextWrapping = TextWrapping.Wrap, Foreground = Brush("TextFillColorTertiaryBrush") });
+        return WrapCard(root);
+    }
+
+    private static UIElement BuildEmpty()
+    {
+        var sp = new StackPanel { HorizontalAlignment = HorizontalAlignment.Center, Spacing = 10, Margin = new Thickness(0, 48, 0, 0) };
+        sp.Children.Add(new FontIcon { Glyph = "\uE8B7", FontSize = 52, Foreground = Brush("TextFillColorTertiaryBrush"), HorizontalAlignment = HorizontalAlignment.Center });
+        sp.Children.Add(new TextBlock { Text = "选择一个文件开始预览", FontSize = 14, Foreground = Brush("TextFillColorSecondaryBrush"), HorizontalAlignment = HorizontalAlignment.Center });
+        sp.Children.Add(new TextBlock { Text = "图片 · 音视频 · Office · PDF · 压缩包 · 3D · 字体 · 数据库 · 文本 · JSON · 十六进制", FontSize = 11, TextWrapping = TextWrapping.Wrap, TextAlignment = TextAlignment.Center, MaxWidth = 360, Foreground = Brush("TextFillColorTertiaryBrush"), HorizontalAlignment = HorizontalAlignment.Center });
+        return sp;
+    }
+
+    private static UIElement BuildPlaceholder(PreviewResult r)
+    {
+        var sp = new StackPanel { HorizontalAlignment = HorizontalAlignment.Center, Spacing = 12, Margin = new Thickness(0, 40, 0, 0) };
+        var b = new Border { Width = 72, Height = 72, CornerRadius = new CornerRadius(18), Background = Brush("ControlFillColorSecondaryBrush") };
+        b.Child = new FontIcon { Glyph = r.Glyph ?? "\uE7C3", FontSize = 32, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center, Foreground = Brush("TextFillColorSecondaryBrush") };
+        sp.Children.Add(b);
+        sp.Children.Add(new TextBlock { Text = r.Message ?? "", FontSize = 12, TextAlignment = TextAlignment.Center, TextWrapping = TextWrapping.Wrap, MaxWidth = 340, Foreground = Brush("TextFillColorSecondaryBrush") });
+        return sp;
+    }
+
+    // ── Helpers ─────────────────────────────────────────────────────
+    private static UIElement WrapCard(UIElement inner) => new Border
+    {
+        Background = Brush("CardBackgroundFillColorDefaultBrush"),
+        CornerRadius = new CornerRadius(8),
+        Padding = new Thickness(16),
+        Child = inner,
+    };
+
+    private static void AddMono(Grid grid, string text, int col, string? resource)
+    {
+        var t = new TextBlock { Text = text, FontFamily = Mono, FontSize = 11 };
+        if (resource is not null) t.Foreground = Brush(resource);
+        Grid.SetColumn(t, col);
+        grid.Children.Add(t);
+    }
+
+    private static Brush Brush(string key) =>
+        Application.Current.Resources.TryGetValue(key, out var o) && o is Brush b
+            ? b : new SolidColorBrush(Colors.Gray);
+
+    private static Button MakeButton(string glyph, string tip)
+    {
+        var b = new Button { Width = 32, Height = 30, Padding = new Thickness(0) };
+        b.Content = new FontIcon { Glyph = glyph, FontSize = 13 };
+        ToolTipService.SetToolTip(b, tip);
+        return b;
+    }
+
+    private void ReleaseMedia()
+    {
+        if (_media is not null) _media.Source = null;
+        _media = null;
+        if (_player is not null)
+        {
+            try { _player.Pause(); _player.Source = null; _player.Dispose(); } catch { }
+            _player = null;
+        }
+    }
+}

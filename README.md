@@ -67,15 +67,29 @@
 
 ### 预览
 
+全部预览由 `PreviewService` 按责任链调度（越具体的格式越靠前，`HexPreviewer` 永远兜底），结果统一交给 `PreviewHost` 渲染。
+
 | 预览器 | 支持格式 | 行为 |
 | --- | --- | --- |
-| `ImagePreviewer` | JPG / PNG / GIF / WebP / BMP / ICO / TIFF / SVG / AVIF / HEIC / PSD 等 | 经 `StorageFile` + WIC 解码，等比例显示；无编解码器时自动降级 |
-| `JsonPreviewer` | `.json` / `.json5` / `.jsonc` / `.geojson` | 自动缩进格式化；非法 JSON 保留原文；支持注释与尾逗号 |
-| `TextPreviewer` | 文本、Markdown、代码、配置、字幕、日志等 90+ 扩展名 | 自动探测 BOM 编码（UTF-8 / UTF-16 LE / BE），显示行数，上限 2 MB |
-| `HexPreviewer` | 任意其他二进制文件 | 十六进制 + ASCII 对照，安全读取前 64 KB |
-| `Placeholder` | 其余格式 | 显示文件族图标与具体说明 |
+| `MediaPreviewer` | 视频 / 音频 | `MediaPlayerElement` 原生播放，带传输控制条 |
+| `WebViewPreviewer` | PDF / HTML / SVG | 系统 WebView2 承载；HTML 自动剥离脚本、表单、iframe 与远程资源 |
+| `SpreadsheetPreviewer` | XLSX / XLSM / ODS / CSV / TSV | 直接解析 OOXML / ODF，多工作表切换、行列网格、前 300 行 |
+| `WordPreviewer` | DOCX / DOCM / ODT / OTT | 提取段落、标题与表格文字，保留标题层级 |
+| `PresentationPreviewer` | PPTX / PPSX / ODP | 按页提取幻灯片文字 |
+| `EbookPreviewer` | EPUB | 读取 OPF 元数据、目录与前几章正文 |
+| `EmailPreviewer` | EML | MIME 头解码、正文、附件清单 |
+| `FontPreviewer` | TTF / OTF / WOFF / WOFF2 / TTC | 解析 name 表（家族/样式/完整名），字号滑杆样张 |
+| `DatabasePreviewer` | SQLite / DB | 只读列出表与视图、列结构、前 250 行（系统 `winsqlite3.dll`） |
+| `ArchivePreviewer` | ZIP / TAR / GZ / TGZ / JAR / APK 等 | 列目录（上限 800 条），显示每个条目的大小 |
+| `Model3DPreviewer` | STL / OBJ / PLY / GCODE / AMF 等 | 统计顶点、面、法线或移动指令数 |
+| `SubtitlePreviewer` | SRT / VTT / ASS / SSA | 解析为带时间轴的逐条字幕卡片 |
+| `ImagePreviewer` | JPG / PNG / GIF / WebP / BMP / ICO / TIFF / SVG / AVIF / HEIC / PSD 等 | WIC 解码 + 缩放 / 平移 / 旋转 / 适应窗口 / 背景切换 |
+| `JsonPreviewer` | JSON / JSON5 / JSONC / GeoJSON | 自动缩进格式化；非法 JSON 保留原文 |
+| `TextPreviewer` | 文本、Markdown、代码、配置、日志等 90+ 扩展名 | BOM 编码探测、行数统计，上限 2 MB |
+| `HexPreviewer` | 任意其他二进制文件 | 十六进制 + ASCII 对照，前 64 KB |
+| `Placeholder` | 无法解析的文件 | 显示文件族图标与具体原因 |
 
-> 文本与 JSON 预览支持选择复制；所有预览均带标题、类型、大小等上下文信息。
+> 所有预览均带标题、类型、大小等上下文信息；文本、表格、文档内容均支持选择复制。
 
 ### 操作与详情
 
@@ -94,19 +108,23 @@
 
 | 文件族 | 代表扩展名 | 当前预览 |
 | --- | --- | --- |
-| 图像 | `jpg` `png` `gif` `webp` `avif` `bmp` `ico` `tiff` `heic` `psd` `svg` `jxl` `dds` | ✅ 原生 WIC |
-| 矢量 / 设计稿 | `svg` `ai` `eps` `psb` `xd` `sketch` `fig` | ⚠️ 部分可渲染，其余仅识别 |
-| 视频 | `mp4` `mkv` `mov` `webm` `avi` `wmv` `flv` `ts` | 🔜 待接媒体引擎 |
-| 音频 | `mp3` `wav` `flac` `aac` `m4a` `ogg` `opus` `wma` | 🔜 待接媒体引擎 |
-| 3D 模型 | `glb` `gltf` `stl` `obj` `ply` `fbx` `dae` `3ds` `usdz` `3mf` `gcode` | 🔜 待接 WebGL 渲染引擎 |
-| PDF / 文档 | `pdf` `docx` `doc` `rtf` `odt` `wps` | 🔜 待接文档渲染引擎 |
-| 电子表格 | `xlsx` `xls` `ods` `csv` `tsv` | 🔜 待接表格解析引擎 |
-| 演示文稿 | `pptx` `ppt` `odp` `key` | 🔜 待接演示渲染引擎 |
-| 电子书 | `epub` `mobi` `azw3` `fb2` `djvu` `cbz` | 🔜 待接阅读器 |
-| 文本 / 代码 | `txt` `md` `log` `json` `yaml` `toml` `xml` `html` `cs` `js` `py` `rs` `go` `sql` … | ✅ 原生（含语法分类） |
-| 字幕 | `srt` `vtt` `ass` `ssa` `sbv` `ttml` | ✅ 按文本预览 |
-| 压缩包 | `zip` `rar` `7z` `tar` `gz` `xz` `zst` `iso` `cab` | 🔜 待接 WASM 解压 |
-| 邮件 / 数据库 / 字体 | `eml` `msg` `sqlite` `db` `ttf` `otf` `woff2` | 🔜 仅显示元数据 |
+| 图像 | `jpg` `png` `gif` `webp` `avif` `bmp` `ico` `tiff` `heic` `psd` `svg` `jxl` `dds` | ✅ WIC 解码 + 缩放 / 平移 / 旋转 |
+| 矢量 / 设计稿 | `svg` `ai` `eps` `psb` `xd` `sketch` `fig` | ⚠️ SVG 可渲染，其余仅识别 |
+| 视频 / 音频 | `mp4` `mkv` `mov` `webm` `avi` `wmv` `flv` `ts` `mp3` `wav` `flac` `m4a` `ogg` | ✅ `MediaPlayerElement` 原生播放（依赖系统编解码器） |
+| 3D 模型 | `glb` `gltf` `stl` `obj` `ply` `fbx` `dae` `3ds` `usdz` `3mf` `gcode` | ✅ 网格 / 路径统计；完整三维视口待接入 |
+| PDF | `pdf` | ✅ 系统 WebView2 查看器 |
+| 文档 | `docx` `docm` `odt` `ott` `doc` `wps` `rtf` | ✅ 段落 / 标题 / 表格文字提取 |
+| 电子表格 | `xlsx` `xlsm` `ods` `csv` `tsv` `xls` | ✅ 多工作表、行列网格（OOXML / ODF 原生解析） |
+| 演示文稿 | `pptx` `ppsx` `odp` `ppt` | ✅ 逐页文字提取 |
+| 电子书 | `epub` | ✅ 元数据、目录、前几章正文；其余格式仅识别 |
+| 网页 | `html` `htm` `xhtml` `svg` | ✅ WebView2 隔离渲染 |
+| 文本 / 代码 | `txt` `md` `log` `yaml` `toml` `xml` `cs` `js` `py` `rs` `go` `sql` … | ✅ 原生（含编码探测） |
+| JSON | `json` `json5` `jsonc` `geojson` | ✅ 自动格式化 |
+| 字幕 | `srt` `vtt` `ass` `ssa` `sbv` `ttml` | ✅ 时间轴逐条卡片 |
+| 压缩包 | `zip` `tar` `tgz` `gz` `jar` `apk` `whl` `epub` … | ✅ 目录列表（ZIP / TAR / GZip 原生解析） |
+| 邮件 | `eml` | ✅ 头字段 / 正文 / 附件清单 |
+| 数据库 | `sqlite` `db` `db3` | ✅ 表结构 + 前 250 行只读预览 |
+| 字体 | `ttf` `otf` `woff` `woff2` `ttc` | ✅ name 表 + 字号样张 |
 | 程序 / 二进制 | `exe` `dll` `bin` `dat` `pdb` | ✅ 十六进制 dump |
 | 其他 | 任意未知扩展名、无扩展名小文件 | ✅ 十六进制 / 文本自动判定 |
 
@@ -187,11 +205,16 @@ filelens/                                  # 仓库根目录
    │  ├─ Observable.cs                    # 轻量 INotifyPropertyChanged 基类
    │  ├─ FileKind.cs                      # 文件族枚举、图标字形、分类强调色
    │  ├─ FileItem.cs                      # 列表项、大小格式化、元数据行
-   │  └─ FileLocation.cs                  # 左侧快捷位置
+   │  ├─ FileLocation.cs                  # 左侧快捷位置
+   │  └─ PreviewModels.cs                 # PreviewKind / PreviewResult 及各结构化数据模型
    ├─ Services/
    │  ├─ FileTypeRegistry.cs              # 300+ 扩展名 → 文件族映射
    │  ├─ FileSystemService.cs             # 目录枚举、递归搜索、元数据读取
-   │  └─ PreviewService.cs                # IPreviewer 调度 + 4 个原生预览器
+   │  ├─ PreviewService.cs                # 预览责任链调度 + 图片 / JSON / 文本 / 十六进制渲染器
+   │  ├─ OfficePreviewers.cs              # Word / 表格 / 演示文稿的 OOXML & ODF 解析
+   │  ├─ StructuredPreviewers.cs          # 媒体 / WebView / 压缩包 / EPUB / 邮件 / 字体 / 3D / 字幕 / SQLite
+   │  └─ NativeSqlite.cs                  # 系统 winsqlite3.dll 只读绑定（零 NuGet 依赖）
+   ├─ Controls/PreviewHost.xaml(.cs)      # 统一渲染全部 PreviewKind 的预览宿主
    ├─ ViewModels/MainViewModel.cs         # 导航历史、筛选、选中、预览、主题状态
    ├─ Converters/Converters.cs            # XAML 值转换器（可见性 / 颜色 / 图片源）
    ├─ Assets/                             # 应用图标与磁贴资源
@@ -222,14 +245,16 @@ filelens/                                  # 仓库根目录
            │                              │
 ┌──────────▼──────────────┐   ┌───────────▼────────────────────┐
 │   FileSystemService      │   │        PreviewService           │
-│   目录枚举 / 递归搜索     │   │  IPreviewer[] 责任链             │
-│   元数据 / 快捷位置       │   │  Image → Json → Text → Hex       │
-└─────────────────────────┘   │  → Placeholder（诚实降级）        │
+│   目录枚举 / 递归搜索     │   │  IPreviewer[] 责任链（16 个渲染器）│
+│   元数据 / 快捷位置       │   │  Media → WebView → Office → 结构化→│
+│  Image → Text → Hex → Placeholder │
                                └───────────┬────────────────────┘
-                                           │ 预留扩展点
+                                           │ PreviewResult
                                ┌───────────▼────────────────────┐
-                               │  WebView2Previewer (规划中)      │
-                               │  承载 WebGL / 文档 / 表格渲染 │
+                               │           PreviewHost            │
+                               │  按 Kind 组合原生视觉树：         │
+                               │  媒体 / WebView2 / 表格 / 文档    │
+                               │  图片查看器 / 十六进制 / 信息面板  │
                                └────────────────────────────────┘
 ```
 
@@ -318,14 +343,17 @@ filelens\bin\Release\net10.0-windows10.0.26100.0\win-x64\publish\
 
 按性价比排序，欢迎认领：
 
-- [ ] **引入 WebView2 承载复杂格式渲染** —— 逐步支持 PDF / Office / 3D / 压缩包 / EPUB 预览，最大的功能跃迁
-- [ ] 原生媒体播放（`MediaPlayerElement`）接管视频与音频
-- [ ] 图片查看器增强：滚轮缩放、拖动平移、适应窗口、1:1、旋转、棋盘格背景
+- [x] **全格式预览引擎**：媒体、PDF / HTML、Office、EPUB、压缩包、邮件、字体、SQLite、3D、字幕、图片、文本、JSON、十六进制均已接入
+- [x] 原生媒体播放（`MediaPlayerElement`）
+- [x] 图片查看器：缩放、平移、旋转、适应窗口、背景切换
+- [ ] 三维模型可视化视口（当前为网格统计信息，完整 WebGL 视口待接入）
+- [ ] 更完整的 Office 版式还原（页眉页脚、合并单元格、图表、字体度量）
+- [ ] RAR / 7Z / BZ2 / XZ / ZST 解压支持（当前支持 ZIP / TAR / GZip）
 - [ ] 网格视图缩略图（异步缓存，避免阻塞 UI）
-- [ ] 最近文件、收藏夹、`localStorage` → `ApplicationData` 持久化
+- [ ] 最近文件、收藏夹、`ApplicationData` 持久化
 - [ ] 右键「打开方式」注册 / 撤销脚本
 - [ ] 语法高亮（当前为等宽字体纯文本，语言字段已预留）
-- [ ] SQLite / 压缩包 / 字体 / 邮件的原生结构化预览
+- [ ] 从文件路径加载字体以渲染真实字形样张
 - [ ] MSIX 正式打包与代码签名、自动更新
 - [ ] 单元测试与 UI 自动化测试
 
@@ -333,9 +361,14 @@ filelens\bin\Release\net10.0-windows10.0.26100.0\win-x64\publish\
 
 ## 已知限制
 
-- **预览覆盖**：3D、PDF、Office、EPUB、音视频、压缩包、字体、邮件、SQLite 目前仅显示类型与元数据，不做内容渲染
-- **图片编解码**：依赖 Windows WIC；HEIC / AVIF / PSD 等格式需系统安装对应编解码器，否则自动降级为占位说明
-- **大文件**：文本预览截断至前 2 MB，十六进制仅读前 64 KB，递归搜索最多 500 条结果
+- **三维模型**：当前提取顶点 / 面 / 路径统计信息，尚无可交互的三维视口
+- **Office 版式**：DOCX / XLSX / PPTX / ODF 提取文字与表格数据，不还原复杂版式、图表、SmartArt 与精确字体度量
+- **压缩格式**：ZIP / TAR / GZip 可列出目录与预览包内条目；RAR / 7Z / BZ2 / XZ / ZST 暂不支持解压
+- **媒体编解码**：能否播放取决于系统已安装的编解码器；不支持时可用默认应用打开
+- **PDF / HTML**：依赖系统 WebView2 Runtime；HTML 会剥离脚本、表单、iframe 与远程资源
+- **字体样张**：解析 name 表的字体信息，样张使用系统默认字体渲染（WinUI 无法从任意文件路径加载字体）
+- **图片编解码**：依赖 Windows WIC；HEIC / AVIF / PSD 等格式需系统安装对应编解码器
+- **大文件**：文本预览截断至前 2 MB，十六进制仅读前 64 KB，递归搜索最多 500 条结果，表格 / 数据库前 300 / 250 行
 - **无语法高亮 / 无 OCR / 无视频转码 / 无公式重算**
 - **隐藏文件**：枚举时跳过 `Hidden` 与 `System` 属性项，暂不提供显示开关
 - **权限**：受账户权限限制的目录会静默跳过，不弹错误
@@ -362,8 +395,10 @@ filelens\bin\Release\net10.0-windows10.0.26100.0\win-x64\publish\
 | 视觉 | Fluent Design、Mica backdrop、自定义 `TitleBar`、Segoe Fluent Icons |
 | 运行时 | .NET 10、C# 13、`ImplicitUsings` + `Nullable` |
 | 数据 | 自实现 `Observable` / `INotifyPropertyChanged`，`ObservableCollection<T>` |
-| 文件 | `System.IO` + `Windows.Storage`（WIC 图像解码）+ `Windows.Storage.Pickers` |
-| 序列化 | `System.Text.Json` |
+| 文件 | `System.IO` + `System.IO.Compression` + `System.Formats.Tar` + `Windows.Storage`（WIC）+ `Windows.Storage.Pickers` |
+| 媒体 / 网页 | `MediaPlayerElement` + `WebView2`（系统运行时，无第三方前端资产） |
+| 数据库 | 系统 `winsqlite3.dll` P/Invoke 只读绑定 |
+| 序列化 / 解析 | `System.Text.Json`、`System.Xml.Linq` |
 | 部署 | 免打包（`WindowsPackageType=None`）+ 可选 MSIX、三平台发布配置 |
 | 第三方 NuGet | **仅** `Microsoft.WindowsAppSDK` / `Microsoft.Windows.SDK.BuildTools` 官方包 |
 

@@ -4,45 +4,6 @@ using filelens.Models;
 
 namespace filelens.Services;
 
-public enum PreviewKind { Empty, Image, Text, Code, Json, Hex, Placeholder }
-
-public sealed class PreviewResult
-{
-    public PreviewKind Kind { get; init; }
-    public string Title { get; init; } = "";
-    public string Subtitle { get; init; } = "";
-
-    public string? ImagePath { get; init; }
-    public string? Text { get; init; }
-    public string? Language { get; init; }
-    public IReadOnlyList<HexLine>? HexLines { get; init; }
-    public string? Message { get; init; }
-    public string? Glyph { get; init; }
-
-    /// <summary>
-    /// Shown when nothing is selected. Keeping a non-null result matters here:
-    /// x:Bind does not update its target when a path segment is null, which
-    /// would leave every preview section at its default Visible state.
-    /// </summary>
-    public static PreviewResult Empty() => new()
-    {
-        Kind = PreviewKind.Empty,
-        Title = "未选择文件",
-        Subtitle = "从左侧列表挑一个文件",
-    };
-
-    public static PreviewResult Placeholder(FileItem item, string message) => new()
-    {
-        Kind = PreviewKind.Placeholder,
-        Title = item.Name,
-        Subtitle = item.Type.Label,
-        Glyph = item.Glyph,
-        Message = message,
-    };
-}
-
-public sealed record HexLine(string Offset, string Hex, string Ascii);
-
 public interface IPreviewer
 {
     bool CanHandle(FileItem item);
@@ -50,10 +11,8 @@ public interface IPreviewer
 }
 
 /// <summary>
-/// Resolves a file to a native preview. Formats with no native renderer yet
-/// produce an honest "recognized, not rendered yet" placeholder — the hook
-/// where a WebView2-backed renderer (reusing the original JS engines) can be
-/// plugged in later without touching the UI.
+/// Routes a file to the most specific renderer. The order matters: concrete
+/// formats first, generic text next, hex last as an honest catch-all.
 /// </summary>
 public sealed class PreviewService
 {
@@ -63,10 +22,22 @@ public sealed class PreviewService
     {
         _previewers = new IPreviewer[]
         {
-            new ImagePreviewer(),
-            new JsonPreviewer(),
-            new TextPreviewer(),
-            new HexPreviewer(),
+            new MediaPreviewer(),        // video / audio
+            new WebViewPreviewer(),      // PDF / HTML
+            new SpreadsheetPreviewer(),  // xlsx / ods / csv
+            new WordPreviewer(),         // docx / odt
+            new PresentationPreviewer(),// pptx / odp
+            new EbookPreviewer(),        // epub (before generic ZIP)
+            new EmailPreviewer(),        // eml
+            new FontPreviewer(),         // ttf / otf / woff
+            new DatabasePreviewer(),     // sqlite
+            new SubtitlePreviewer(),     // srt / vtt / ass
+            new Model3DPreviewer(),      // 3D mesh stats
+            new ArchivePreviewer(),      // zip / tar / gz
+            new ImagePreviewer(),        // native WIC images
+            new JsonPreviewer(),         // json
+            new TextPreviewer(),         // text / code / markdown
+            new HexPreviewer(),          // everything else
         };
     }
 
@@ -76,37 +47,17 @@ public sealed class PreviewService
             return PreviewResult.Placeholder(item, "文件夹没有内容预览。双击或在列表中打开它即可浏览。");
 
         var handler = _previewers.FirstOrDefault(p => p.CanHandle(item));
-        if (handler is not null)
+        if (handler is null) return PreviewResult.Placeholder(item, "无法识别该文件类型。");
+
+        try
         {
-            try { return await handler.PreviewAsync(item, ct); }
-            catch (OperationCanceledException) { throw; }
-            catch (Exception ex)
-            {
-                return PreviewResult.Placeholder(item, $"预览失败：{ex.Message}");
-            }
+            return await handler.PreviewAsync(item, ct);
         }
-
-        return PreviewResult.Placeholder(item, BuildPlaceholderMessage(item));
-    }
-
-    private static string BuildPlaceholderMessage(FileItem item)
-    {
-        var label = item.Type.Label;
-        return item.Type.Kind switch
+        catch (OperationCanceledException) { throw; }
+        catch (Exception ex)
         {
-            FileKind.Video or FileKind.Audio =>
-                $"{label}预览尚未移植到 WinUI 版本。视频/音频需要媒体播放引擎，将在后续版本接入。",
-            FileKind.Model3D =>
-                $"{label}预览尚未移植。3D 渲染需要 WebGL / Three.js，计划通过 WebView2 复用原有引擎。",
-            FileKind.Pdf or FileKind.Word or FileKind.Excel or FileKind.PowerPoint or FileKind.Ebook =>
-                $"{label}预览尚未移植。文档渲染引擎（pdf.js / SheetJS / docx-preview）计划通过 WebView2 复用。",
-            FileKind.Archive or FileKind.Database or FileKind.Email or FileKind.Font =>
-                $"{label}预览尚未移植到 WinUI 版本，当前仅显示文件信息。",
-            FileKind.Recognized =>
-                "此格式已被识别，但暂不渲染。",
-            _ =>
-                $"暂不支持预览 {label}，你可以用默认应用打开或查看文件详情。",
-        };
+            return PreviewResult.Placeholder(item, $"预览失败：{ex.Message}");
+        }
     }
 }
 
@@ -167,7 +118,6 @@ internal sealed class JsonPreviewer : IPreviewer
         await using var fs = new FileStream(item.FullPath, FileMode.Open, FileAccess.Read, FileShare.ReadWrite);
         using var reader = new StreamReader(fs, DetectEncoding(fs), detectEncodingFromByteOrderMarks: true);
         var sb = new StringBuilder();
-        // Cap preview at 2 MB so a huge log never freezes the UI.
         var buffer = new char[8192];
         int total = 0;
         while (total < 2 * 1024 * 1024)
@@ -199,26 +149,26 @@ internal sealed class TextPreviewer : IPreviewer
     {
         ".txt", ".text", ".log", ".nfo", ".md", ".markdown", ".mdown", ".mkd", ".rmd",
         ".xml", ".yaml", ".yml", ".toml", ".ini", ".cfg", ".conf", ".properties", ".env",
-        ".csv", ".tsv", ".srt", ".vtt", ".ass", ".ssa", ".sbv", ".ttml", ".html", ".htm",
-        ".xhtml", ".sql", ".css", ".scss", ".sass", ".less", ".cs", ".js", ".mjs", ".cjs",
+        ".sql", ".css", ".scss", ".sass", ".less", ".cs", ".js", ".mjs", ".cjs",
         ".ts", ".tsx", ".jsx", ".py", ".pyw", ".java", ".kt", ".c", ".h", ".cpp", ".hpp",
         ".rs", ".go", ".rb", ".php", ".swift", ".sh", ".bash", ".ps1", ".bat", ".cmd",
         ".lua", ".r", ".vue", ".svelte", ".gradle", ".cmake", ".proto", ".graphql",
         ".gitignore", ".gitattributes", ".editorconfig", ".asm", ".v", ".sv", ".tf", ".hcl",
         ".jsonl", ".ndjson", ".ipynb", ".makefile", ".dockerfile", ".readme", ".me",
-        ".mtl", ".obj", ".csv-note", ".sub", ".cue", ".tcl", ".awk", ".sed", ".diff", ".patch",
+        ".mtl", ".csv-note", ".sub", ".cue", ".tcl", ".awk", ".sed", ".diff", ".patch",
+        ".rtf", ".doc", ".wps", ".ppt", ".pps", ".xls", ".pages", ".numbers", ".key",
+        ".fb2", ".tex", ".bib", ".rst", ".adoc", ".org",
     };
 
     public bool CanHandle(FileItem item) =>
         TextExts.Contains(item.Extension) ||
         (string.IsNullOrEmpty(item.Extension) && item.Size < 1024 * 1024) ||
-        item.Type.Kind is FileKind.Text or FileKind.Code or FileKind.Markdown or FileKind.Subtitle;
+        item.Type.Kind is FileKind.Text or FileKind.Code or FileKind.Markdown;
 
     public async Task<PreviewResult> PreviewAsync(FileItem item, CancellationToken ct)
     {
         var text = await JsonPreviewer.ReadTextAsync(item, ct);
-        var kind = item.Extension.Equals(".md", StringComparison.OrdinalIgnoreCase) ||
-                   item.Extension.Equals(".markdown", StringComparison.OrdinalIgnoreCase)
+        var kind = item.Extension is ".md" or ".markdown" or ".rtf" or ".tex"
             ? PreviewKind.Text : PreviewKind.Code;
         return new PreviewResult
         {
