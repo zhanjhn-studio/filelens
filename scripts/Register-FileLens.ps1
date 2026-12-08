@@ -58,9 +58,10 @@ $AppDir  = Split-Path $ExePath -Parent
 $Icon    = Join-Path $AppDir 'Assets\AppIcon.ico'
 if (-not (Test-Path $Icon)) { $Icon = $ExePath }
 
-# Shell entries use FileLens' own lens-and-cubes mark: it reads as a preview
-# tool while staying recognisable, unlike a generic system magnifier.
-$PreviewIconRef = "$Icon,0"
+# Shell entries use a dedicated "file with the FileLens mark" icon, so the
+# menu reads as a document action while keeping the brand visible.
+$FileIcon = Join-Path $AppDir 'Assets\FileIcon.ico'
+$PreviewIconRef = if (Test-Path $FileIcon) { "$FileIcon,0" } else { "$Icon,0" }
 
 Write-Host "FileLens     : $ExePath"
 Write-Host "图标         : $Icon"
