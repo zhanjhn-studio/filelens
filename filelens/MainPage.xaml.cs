@@ -1,4 +1,5 @@
 using System;
+using System.Collections.ObjectModel;
 using System.ComponentModel;
 using System.IO;
 using System.Linq;
@@ -7,228 +8,560 @@ using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Input;
 using Microsoft.UI.Xaml.Media;
-using Microsoft.UI.Xaml.Media.Imaging;
-using Windows.Storage;
 using Windows.Storage.Pickers;
+using Windows.System;
 using WinRT.Interop;
+using filelens.Controls;
 using filelens.Models;
-using filelens.Services;
 using filelens.ViewModels;
 
 namespace filelens;
 
+/// <summary>
+/// The browsing shell: a shared command row plus one <see cref="FileTabView"/>
+/// per tab. Navigation state (address, search, sort, type filter) is always
+/// read from and written to the selected tab, so switching tabs restores that
+/// tab's own history and listing.
+/// </summary>
 public sealed partial class MainPage : Page
 {
-    public MainViewModel ViewModel { get; } = new();
+    /// <summary>Maximum open tabs; beyond this the oldest inactive one is reused.</summary>
+    private const int MaxTabs = 12;
 
-    private Border? _activeSplitter;
-    private double _dragStartX;
-    private double _startWidth;
+    private bool _syncingCommandRow;
+    private bool _locationsVisible = true;
+    private bool _previewVisible = true;
+
+    public ObservableCollection<FileTab> Tabs { get; } = new();
+
+    public FileTab? ActiveTab =>
+        MainTabs.SelectedItem as FileTab;
+
+    /// <summary>Convenience accessor for the active tab's view model.</summary>
+    public MainViewModel? ViewModel => ActiveTab?.ViewModel;
+
+    private ElementTheme _theme = ElementTheme.Default;
+
+    /// <summary>Currently applied theme; the title-bar button cycles through it.</summary>
+    public ElementTheme CurrentTheme => _theme;
 
     public MainPage()
     {
         InitializeComponent();
-        ViewModel.PropertyChanged += OnViewModelPropertyChanged;
+        MainTabs.TabItemsSource = Tabs;
     }
 
-    private async void Page_Loaded(object sender, RoutedEventArgs e)
+    private async void MainTabs_Loaded(object sender, RoutedEventArgs e)
     {
-        ApplyTheme(ElementTheme.Default);
-        UpdateViewModeIcon();
+        ApplyTheme(ParseTheme(App.Settings.Theme));
 
-        var start = App.StartPath;
-        if (!string.IsNullOrEmpty(start) && File.Exists(start))
+        if (Tabs.Count == 0)
         {
-            // "Open with" / --path <file>: open its folder and select it.
-            var dir = Path.GetDirectoryName(start);
-            await ViewModel.InitializeAsync(dir);
-            await ViewModel.OpenExternalAsync(start);
+            var start = App.StartPath;
+            if (!string.IsNullOrEmpty(start) && File.Exists(start))
+            {
+                // "Open with" / --path <file>: show its folder with the file selected,
+                // and preview it in the first tab.
+                await CreateTabAsync(Path.GetDirectoryName(start), file: start);
+            }
+            else
+            {
+                var folder = !string.IsNullOrEmpty(start) && Directory.Exists(start)
+                    ? start
+                    : App.Settings.LastFolder;
+                await CreateTabAsync(folder);
+            }
+        }
+
+        if (!App.Settings.HasSeenWelcome)
+        {
+            WelcomeTip.IsOpen = true;
+            WelcomeTip.Target = SearchBox;
+        }
+    }
+
+    // ── Tab management ──────────────────────────────────────────────
+    /// <summary>
+    /// Creates and selects a tab. <paramref name="path"/> may be a folder or,
+    /// together with <paramref name="file"/>, the folder containing that file.
+    /// </summary>
+    private async Task<FileTab> CreateTabAsync(string? path = null, string? file = null)
+    {
+        // Reuse the blank tab when the user just opened a fresh one.
+        var reuse = Tabs.FirstOrDefault(t => t.IsBlank && !t.IsInitialized && Tabs.Count <= MaxTabs);
+
+        FileTab tab;
+        if (reuse is not null)
+        {
+            tab = reuse;
         }
         else
         {
-            await ViewModel.InitializeAsync(start);
+            if (Tabs.Count >= MaxTabs) CloseLeastRelevantTab();
+            tab = new FileTab();
+            Tabs.Add(tab);
+        }
+
+        // TabView generates the container from TabItemsSource + TabItemTemplate.
+        MainTabs.SelectedItem = tab;
+
+        if (!string.IsNullOrEmpty(file) && File.Exists(file))
+        {
+            await tab.FocusFileAsync(file);
+            if (Path.GetDirectoryName(file) is { Length: > 0 } dir && tab.IsInitialized)
+                RememberFolder(tab.ViewModel.CurrentPath);
+        }
+        else
+        {
+            var folder = !string.IsNullOrEmpty(path) && Directory.Exists(path)
+                ? path
+                : App.Settings.LastFolder;
+            if (string.IsNullOrEmpty(folder) || !Directory.Exists(folder))
+                folder = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
+
+            await tab.InitializeAsync(folder);
+            RememberFolder(tab.ViewModel.CurrentPath);
+        }
+
+        SyncCommandRow();
+        TryApplyPaneVisibility();
+        UpdateStatusBar();
+        return tab;
+    }
+
+    /// <summary>The body view a tab owns; containers come from the item template.</summary>
+    private FileTabView? ViewFor(FileTab? tab) => tab?.View;
+
+    /// <summary>Closes the least recently used tab that is not currently selected.</summary>
+    private void CloseLeastRelevantTab()
+    {
+        var victim = Tabs.FirstOrDefault(t => !ReferenceEquals(t, MainTabs.SelectedItem));
+        if (victim is null) return;
+        Tabs.Remove(victim);
+        victim.Dispose();
+    }
+
+    private void MainTabs_AddTabButtonClick(TabView sender, object args) => _ = CreateTabAsync();
+
+    private void MainTabs_TabCloseRequested(TabView sender, TabViewTabCloseRequestedEventArgs args)
+    {
+        var tab = args.Tab?.DataContext as FileTab;
+        if (tab is null) return;
+
+        Tabs.Remove(tab);
+        tab.Dispose();
+
+        // Never leave the window without a tab.
+        if (Tabs.Count == 0) _ = CreateTabAsync();
+    }
+
+    private void MainTabs_SelectionChanged(object sender, SelectionChangedEventArgs e)
+    {
+        SyncCommandRow();
+        ApplyPaneVisibility();
+        UpdateStatusBar();
+
+        // A freshly generated tab starts with its panes at default widths; the
+        // shell's current visibility has to be pushed once its view exists.
+        if (MainTabs.SelectedItem is FileTab tab)
+        {
+            tab.View.SetLocationsPaneVisible(_locationsVisible);
+            tab.View.SetPreviewPaneVisible(_previewVisible);
         }
     }
 
+    // ── Command row ⇄ active tab ────────────────────────────────────
+    /// <summary>
+    /// Mirrors the active tab's state into the shared command row. Guarded so
+    /// the resulting control events do not echo back into the tab.
+    /// </summary>
+    private void SyncCommandRow()
+    {
+        var vm = ViewModel;
+        if (vm is null) return;
+
+        _syncingCommandRow = true;
+        try
+        {
+            PathBreadcrumb.ItemsSource = vm.Breadcrumbs;
+            SearchBox.Text = vm.SearchText;
+            SortLabel.Text = vm.SortModeLabel;
+            ViewModeIcon.Glyph = vm.ViewMode == ViewMode.List ? "\uE8FD" : "\uE80A";
+            ViewSplitButton.IsChecked = vm.ViewMode == ViewMode.Grid;
+            ResultSummaryText.Text = vm.ResultSummary;
+            BackButton.IsEnabled = vm.CanGoBack;
+            ForwardButton.IsEnabled = vm.CanGoForward;
+            UpButton.IsEnabled = vm.CanGoUp;
+            DetailsToggle.IsChecked = vm.IsDetailOpen;
+            TypeSelector.SelectedItem = TypeSelector.Items
+                .OfType<SelectorBarItem>()
+                .FirstOrDefault(i => (i.Tag as string ?? "") == vm.TypeFilter);
+        }
+        finally
+        {
+            _syncingCommandRow = false;
+        }
+
+        AttachTabListeners(vm);
+    }
+
+    private MainViewModel? _listening;
+
+    private void AttachTabListeners(MainViewModel vm)
+    {
+        if (ReferenceEquals(_listening, vm)) return;
+        if (_listening is not null)
+        {
+            _listening.PropertyChanged -= OnActiveViewModelChanged;
+            _listening.ErrorRaised -= OnErrorRaised;
+        }
+        _listening = vm;
+        vm.PropertyChanged += OnActiveViewModelChanged;
+        vm.ErrorRaised += OnErrorRaised;
+    }
+
+    private void OnActiveViewModelChanged(object? sender, PropertyChangedEventArgs e)
+    {
+        if (sender is not MainViewModel vm || !ReferenceEquals(vm, ViewModel)) return;
+
+        switch (e.PropertyName)
+        {
+            case nameof(MainViewModel.Breadcrumbs):
+            case nameof(MainViewModel.CurrentPath):
+                PathBreadcrumb.ItemsSource = vm.Breadcrumbs;
+                break;
+            case nameof(MainViewModel.SearchText):
+                if (SearchBox.Text != vm.SearchText) SearchBox.Text = vm.SearchText;
+                break;
+            case nameof(MainViewModel.SortMode):
+                SortLabel.Text = vm.SortModeLabel;
+                break;
+            case nameof(MainViewModel.CanGoBack):
+                BackButton.IsEnabled = vm.CanGoBack;
+                break;
+            case nameof(MainViewModel.CanGoForward):
+                ForwardButton.IsEnabled = vm.CanGoForward;
+                break;
+            case nameof(MainViewModel.CanGoUp):
+                UpButton.IsEnabled = vm.CanGoUp;
+                break;
+            case nameof(MainViewModel.IsDetailOpen):
+                DetailsToggle.IsChecked = vm.IsDetailOpen;
+                break;
+            case nameof(MainViewModel.ResultSummary):
+            case nameof(MainViewModel.FilteredItems):
+                ResultSummaryText.Text = vm.ResultSummary;
+                break;
+            case nameof(MainViewModel.Status):
+                UpdateStatusBar();
+                break;
+        }
+    }
+
+    private void OnErrorRaised(object? sender, string message)
+    {
+        if (!ReferenceEquals(sender, ViewModel)) return;
+
+        NoticeBar.Title = "操作未完成";
+        NoticeBar.Message = message;
+        NoticeBar.Severity = InfoBarSeverity.Error;
+        NoticeBar.IsOpen = true;
+    }
+
+    private void UpdateStatusBar()
+    {
+        StatusText.Text = ViewModel?.Status ?? "就绪";
+        TabCountText.Text = $"{Tabs.Count} 个标签页";
+    }
+
+    private void RememberFolder(string path)
+    {
+        if (string.IsNullOrEmpty(path)) return;
+        App.Settings.LastFolder = path;
+        App.Settings.Save();
+    }
+
+    // ── Theme ───────────────────────────────────────────────────────
     public void ApplyTheme(ElementTheme theme)
     {
-        ViewModel.SetTheme(theme);
+        _theme = theme;
         if (LayoutRoot.XamlRoot?.Content is FrameworkElement root)
             root.RequestedTheme = theme;
+
+        App.Settings.Theme = theme switch
+        {
+            ElementTheme.Light => "Light",
+            ElementTheme.Dark => "Dark",
+            _ => "Default",
+        };
+        App.Settings.Save();
     }
 
-    /// <summary>
-    /// The preview host composes its own visual tree for each format, so we
-    /// just hand it the result whenever the ViewModel produces a new one.
-    /// </summary>
-    private async void OnViewModelPropertyChanged(object? sender, PropertyChangedEventArgs e)
+    private static ElementTheme ParseTheme(string? value) => value switch
     {
-        if (e.PropertyName == nameof(MainViewModel.PreviewResult))
-            await PreviewSurface.RenderAsync(ViewModel.PreviewResult);
-    }
+        "Light" => ElementTheme.Light,
+        "Dark" => ElementTheme.Dark,
+        _ => ElementTheme.Default,
+    };
 
     // ── Navigation ──────────────────────────────────────────────────
-    private async void Back_Click(object sender, RoutedEventArgs e) => await ViewModel.GoBackAsync();
-    private async void Forward_Click(object sender, RoutedEventArgs e) => await ViewModel.GoForwardAsync();
-    private async void Up_Click(object sender, RoutedEventArgs e) => await ViewModel.GoUpAsync();
-    private async void Refresh_Click(object sender, RoutedEventArgs e) => await ViewModel.RefreshAsync();
-
-    private async void Location_Click(object sender, RoutedEventArgs e)
+    private async void Back_Click(object sender, RoutedEventArgs e)
     {
-        if (sender is Button b && b.Tag is string path)
-            await ViewModel.NavigateToAsync(path);
+        if (ViewModel is { } vm) await vm.GoBackAsync();
     }
 
-    private async void Breadcrumb_Click(object sender, RoutedEventArgs e)
+    private async void Forward_Click(object sender, RoutedEventArgs e)
     {
-        if (sender is HyperlinkButton b && b.DataContext is BreadcrumbItem crumb)
-            await ViewModel.NavigateToAsync(crumb.Path);
+        if (ViewModel is { } vm) await vm.GoForwardAsync();
     }
 
-    /// <summary>BreadcrumbBar click: Item is the BreadcrumbItem for that segment.</summary>
+    private async void Up_Click(object sender, RoutedEventArgs e)
+    {
+        if (ViewModel is { } vm) await vm.GoUpAsync();
+    }
+
+    private async void Refresh_Click(object sender, RoutedEventArgs e)
+    {
+        if (ViewModel is { } vm) await vm.RefreshAsync();
+    }
+
+    /// <summary>BreadcrumbBar click: navigate the active tab to that segment.</summary>
     private async void PathBreadcrumb_ItemClicked(BreadcrumbBar sender, BreadcrumbBarItemClickedEventArgs args)
     {
-        if (args.Item is BreadcrumbItem crumb)
-            await ViewModel.NavigateToAsync(crumb.Path);
+        if (args.Item is BreadcrumbItem crumb && ViewModel is { } vm)
+            await vm.NavigateToAsync(crumb.Path);
     }
 
+    // ── Sorting / filtering / view mode ─────────────────────────────
     private void Sort_Click(object sender, RoutedEventArgs e)
     {
-        if (sender is MenuFlyoutItem item && item.Tag is string tag &&
-            Enum.TryParse<SortMode>(tag, out var mode))
-        {
-            ViewModel.SortMode = mode;
-        }
+        if (sender is not MenuFlyoutItem item || item.Tag is not string tag) return;
+        if (!Enum.TryParse<SortMode>(tag, out var mode)) return;
+        if (ViewModel is not { } vm) return;
+
+        vm.SortMode = mode;
+        SortLabel.Text = vm.SortModeLabel;
     }
 
     private void TypeSelector_SelectionChanged(SelectorBar sender, SelectorBarSelectionChangedEventArgs args)
     {
-        ViewModel.TypeFilter = sender.SelectedItem?.Tag as string ?? "";
-    }
-
-    // ── File list ───────────────────────────────────────────────────
-    private async void FileList_DoubleTapped(object sender, DoubleTappedRoutedEventArgs e)
-    {
-        if ((sender as ListView)?.SelectedItem is FileItem a) await ViewModel.OpenAsync(a);
-        else if ((sender as GridView)?.SelectedItem is FileItem b) await ViewModel.OpenAsync(b);
+        if (_syncingCommandRow) return;
+        if (ViewModel is not { } vm) return;
+        vm.TypeFilter = sender.SelectedItem?.Tag as string ?? "";
+        ResultSummaryText.Text = vm.ResultSummary;
     }
 
     private void SearchBox_TextChanged(AutoSuggestBox sender, AutoSuggestBoxTextChangedEventArgs args)
     {
-        // Live filtering happens through the bound SearchText property.
-        if (args.Reason == AutoSuggestionBoxTextChangeReason.UserInput ||
-            args.Reason == AutoSuggestionBoxTextChangeReason.ProgrammaticChange)
-        {
-            ViewModel.SearchText = sender.Text;
-        }
+        if (_syncingCommandRow) return;
+        if (args.Reason != AutoSuggestionBoxTextChangeReason.UserInput &&
+            args.Reason != AutoSuggestionBoxTextChangeReason.ProgrammaticChange) return;
+        if (ViewModel is { } vm) vm.SearchText = sender.Text;
     }
 
     private void SearchBox_QuerySubmitted(AutoSuggestBox sender, AutoSuggestBoxQuerySubmittedEventArgs args)
     {
-        ViewModel.SearchText = sender.Text;
-        _ = ViewModel.SearchRecursiveAsync();
+        if (ViewModel is not { } vm) return;
+        vm.SearchText = sender.Text;
+        _ = vm.SearchRecursiveAsync();
     }
 
-    private void ClearSearch_Click(object sender, RoutedEventArgs e) => ViewModel.ClearSearch();
+    private void ViewMode_Click(SplitButton sender, SplitButtonClickEventArgs args) =>
+        SetViewMode(ViewModel?.ViewMode == ViewMode.Grid ? ViewMode.List : ViewMode.Grid);
 
-    private void ViewMode_Click(SplitButton sender, SplitButtonClickEventArgs args)
+    private void ListViewMode_Click(object sender, RoutedEventArgs e) => SetViewMode(ViewMode.List);
+
+    private void GridViewMode_Click(object sender, RoutedEventArgs e) => SetViewMode(ViewMode.Grid);
+
+    private void SetViewMode(ViewMode mode)
     {
-        ViewModel.ViewMode = ViewModel.ViewMode == ViewMode.List ? ViewMode.Grid : ViewMode.List;
-        UpdateViewModeIcon();
+        if (ViewModel is not { } vm) return;
+        vm.ViewMode = mode;
+        ViewModeIcon.Glyph = mode == ViewMode.List ? "\uE8FD" : "\uE80A";
+        ViewSplitButton.IsChecked = mode == ViewMode.Grid;
+        App.Settings.ViewMode = mode.ToString();
+        App.Settings.Save();
     }
 
-    private void ListViewMode_Click(object sender, RoutedEventArgs e)
+    // ── Pane toggles (AppBarToggleButton) ───────────────────────────
+    private void LocationsToggle_Click(object sender, RoutedEventArgs e)
     {
-        ViewModel.ViewMode = ViewMode.List;
-        UpdateViewModeIcon();
+        _locationsVisible = LocationsToggle.IsChecked == true;
+        ApplyPaneVisibility();
     }
 
-    private void GridViewMode_Click(object sender, RoutedEventArgs e)
+    private void PreviewToggle_Click(object sender, RoutedEventArgs e)
     {
-        ViewModel.ViewMode = ViewMode.Grid;
-        UpdateViewModeIcon();
+        _previewVisible = PreviewToggle.IsChecked == true;
+        ApplyPaneVisibility();
     }
 
-    private void UpdateViewModeIcon() =>
-        ViewModeIcon.Glyph = ViewModel.ViewMode == ViewMode.List ? "\uE8FD" : "\uE80A";
+    private void DetailsToggle_Click(object sender, RoutedEventArgs e)
+    {
+        if (ViewModel is not { } vm) return;
+        vm.ToggleDetails();
+        DetailsToggle.IsChecked = vm.IsDetailOpen;
+    }
+
+    /// <summary>Pane visibility is a shell concern, so it applies to every tab.</summary>
+    private void ApplyPaneVisibility()
+    {
+        foreach (var tab in Tabs)
+        {
+            tab.View.SetLocationsPaneVisible(_locationsVisible);
+            tab.View.SetPreviewPaneVisible(_previewVisible);
+        }
+    }
+
+    /// <summary>
+    /// Wrapped variant used during startup: a failing tab must not take the
+    /// whole window down before its first frame is shown.
+    /// </summary>
+    private void TryApplyPaneVisibility()
+    {
+        try { ApplyPaneVisibility(); }
+        catch (Exception ex) { App.LogCrash(ex); }
+    }
+
+    // ── Tab strip footer buttons ────────────────────────────────────
+    private async void TabDuplicate_Click(object sender, RoutedEventArgs e)
+    {
+        var folder = ViewModel?.CurrentPath;
+        if (string.IsNullOrEmpty(folder)) await CreateTabAsync();
+        else await CreateTabAsync(folder);
+    }
+
+    private async void TabHome_Click(object sender, RoutedEventArgs e) =>
+        await CreateTabAsync(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile));
 
     // ── File picker (Ctrl+O) ────────────────────────────────────────
-    private async void OpenFile_Click(object sender, RoutedEventArgs e)
+    private async void OpenFile_Click(object sender, RoutedEventArgs e) => await PickFileAsync();
+
+    private async Task PickFileAsync()
     {
         var picker = new FileOpenPicker();
         InitializeWithWindow.Initialize(picker, WindowNative.GetWindowHandle(MainWindow.Instance!));
         picker.FileTypeFilter.Add("*");
         picker.ViewMode = PickerViewMode.Thumbnail;
         picker.SuggestedStartLocation = PickerLocationId.ComputerFolder;
+
         var file = await picker.PickSingleFileAsync();
-        if (file is not null) await ViewModel.OpenExternalAsync(file.Path);
-    }
+        if (file is null) return;
 
-    // ── Preview actions ─────────────────────────────────────────────
-    private void Detail_Click(object sender, RoutedEventArgs e) => ViewModel.ToggleDetails();
-
-    private void OpenDefault_Click(object sender, RoutedEventArgs e)
-    {
-        if (ViewModel.SelectedItem is { } item) ViewModel.OpenWithDefaultApp(item.FullPath);
-    }
-
-    private void Reveal_Click(object sender, RoutedEventArgs e)
-    {
-        if (ViewModel.SelectedItem is { } item) ViewModel.RevealInExplorer(item.FullPath);
-    }
-
-    private void CopyPath_Click(object sender, RoutedEventArgs e)
-    {
-        if (ViewModel.SelectedItem is { } item) ViewModel.CopyPath(item.FullPath);
+        // Ctrl+O means "preview this in a tab", so keep the browsing context
+        // and select the file rather than spawning a viewer window.
+        if (ActiveTab is { } tab) await tab.FocusFileAsync(file.Path);
     }
 
     // ── Keyboard shortcuts ──────────────────────────────────────────
     private async void Page_KeyDown(object sender, KeyRoutedEventArgs e)
     {
-        var ctrl = Microsoft.UI.Input.InputKeyboardSource
-            .GetKeyStateForCurrentThread(Windows.System.VirtualKey.Control)
-            .HasFlag(Windows.UI.Core.CoreVirtualKeyStates.Down);
-        var alt = Microsoft.UI.Input.InputKeyboardSource
-            .GetKeyStateForCurrentThread(Windows.System.VirtualKey.Menu)
-            .HasFlag(Windows.UI.Core.CoreVirtualKeyStates.Down);
+        var ctrl = IsDown(VirtualKey.Control);
+        var shift = IsDown(VirtualKey.Shift);
+        var alt = IsDown(VirtualKey.Menu);
 
-        if (ctrl && e.Key == Windows.System.VirtualKey.O)
+        if (ctrl)
         {
-            OpenFile_Click(this, new RoutedEventArgs());
-            e.Handled = true;
-            return;
+            switch (e.Key)
+            {
+                case VirtualKey.O: await PickFileAsync(); e.Handled = true; return;
+                case VirtualKey.K: SearchBox.Focus(FocusState.Programmatic); e.Handled = true; return;
+                case VirtualKey.T: await CreateTabAsync(); e.Handled = true; return;
+                case VirtualKey.W: CloseActiveTab(); e.Handled = true; return;
+                case VirtualKey.Tab: CycleTab(shift ? -1 : 1); e.Handled = true; return;
+                case VirtualKey.L: PathBreadcrumb.Focus(FocusState.Programmatic); e.Handled = true; return;
+                default: return;
+            }
         }
-        if (ctrl && e.Key == Windows.System.VirtualKey.K)
-        {
-            SearchBox.Focus(FocusState.Programmatic);
-            e.Handled = true;
-            return;
-        }
-        if (ctrl) return;
-        if (alt && e.Key == Windows.System.VirtualKey.Left) { await ViewModel.GoBackAsync(); e.Handled = true; return; }
-        if (alt && e.Key == Windows.System.VirtualKey.Right) { await ViewModel.GoForwardAsync(); e.Handled = true; return; }
+
+        if (alt && e.Key == VirtualKey.Left) { await SafeBackAsync(); e.Handled = true; return; }
+        if (alt && e.Key == VirtualKey.Right) { await SafeForwardAsync(); e.Handled = true; return; }
+
+        // Plain keys must not be hijacked while the user is typing. PreviewKeyDown
+        // fires before the control sees the key, so only the global ones pass.
+        bool typing = IsTextInputFocused();
+        if (typing && e.Key is not (VirtualKey.Escape or VirtualKey.F5)) return;
 
         switch (e.Key)
         {
-            case Windows.System.VirtualKey.Up: ViewModel.SelectRelative(-1); e.Handled = true; break;
-            case Windows.System.VirtualKey.Down: ViewModel.SelectRelative(1); e.Handled = true; break;
-            case Windows.System.VirtualKey.Back:
-            case Windows.System.VirtualKey.Left: await ViewModel.GoUpAsync(); e.Handled = true; break;
-            case Windows.System.VirtualKey.Enter:
-                if (ViewModel.SelectedItem is { } sel) await ViewModel.OpenAsync(sel);
-                e.Handled = true; break;
-            case Windows.System.VirtualKey.Space:
-                if (ViewModel.SelectedItem is { } sp) ViewModel.ToggleDetails(sp);
-                e.Handled = true; break;
-            case Windows.System.VirtualKey.Escape:
-                ViewModel.IsDetailOpen = false;
-                ViewModel.ClearSearch();
-                e.Handled = true; break;
-            case Windows.System.VirtualKey.F5: await ViewModel.RefreshAsync(); e.Handled = true; break;
+            case VirtualKey.Up: ViewModel?.SelectRelative(-1); e.Handled = true; break;
+            case VirtualKey.Down: ViewModel?.SelectRelative(1); e.Handled = true; break;
+            case VirtualKey.Back:
+            case VirtualKey.Left: await SafeUpAsync(); e.Handled = true; break;
+            case VirtualKey.Enter:
+                if (ViewModel?.SelectedItem is { } sel) await OpenSelectedAsync(sel);
+                e.Handled = true;
+                break;
+            case VirtualKey.Space:
+                ViewModel?.ToggleDetails();
+                if (ViewModel is { } d) DetailsToggle.IsChecked = d.IsDetailOpen;
+                e.Handled = true;
+                break;
+            case VirtualKey.Escape:
+                if (ViewModel is { } esc) esc.IsDetailOpen = false;
+                ViewModel?.ClearSearch();
+                NoticeBar.IsOpen = false;
+                e.Handled = true;
+                break;
+            case VirtualKey.F5:
+                if (ViewModel is { } r) await r.RefreshAsync();
+                e.Handled = true;
+                break;
         }
     }
 
-    // ── Drag & drop ─────────────────────────────────────────────────
+    private async Task SafeUpAsync()
+    {
+        if (ViewModel is { } vm) await vm.GoUpAsync();
+    }
+
+    private async Task SafeBackAsync()
+    {
+        if (ViewModel is { } vm) await vm.GoBackAsync();
+    }
+
+    private async Task SafeForwardAsync()
+    {
+        if (ViewModel is { } vm) await vm.GoForwardAsync();
+    }
+
+    private async Task OpenSelectedAsync(FileItem item)
+    {
+        if (ActiveTab is not { } tab) return;
+        if (ViewFor(tab) is { } view) await view.OpenItemAsync(item);
+    }
+
+    private static bool IsDown(VirtualKey key) =>
+        Microsoft.UI.Input.InputKeyboardSource.GetKeyStateForCurrentThread(key)
+            .HasFlag(Windows.UI.Core.CoreVirtualKeyStates.Down);
+
+    /// <summary>
+    /// True when focus sits in a control that consumes plain typing, so single
+    /// keys such as arrows or Enter are left to it.
+    /// </summary>
+    private bool IsTextInputFocused() =>
+        FocusManager.GetFocusedElement(XamlRoot) is TextBox or AutoSuggestBox or PasswordBox
+            or RichEditBox or ComboBox;
+
+    private void CloseActiveTab()
+    {
+        if (MainTabs.SelectedItem is not FileTab tab) return;
+        Tabs.Remove(tab);
+        tab.Dispose();
+        if (Tabs.Count == 0) _ = CreateTabAsync();
+    }
+
+    private void CycleTab(int delta)
+    {
+        if (Tabs.Count < 2) return;
+        var current = MainTabs.SelectedItem as FileTab;
+        int index = current is null ? -1 : Tabs.IndexOf(current);
+        if (index < 0) index = 0;
+        int next = ((index + delta) % Tabs.Count + Tabs.Count) % Tabs.Count;
+        MainTabs.SelectedItem = Tabs[next];
+    }
+
+    // ── Page-level drag & drop ──────────────────────────────────────
     private void Page_DragOver(object sender, DragEventArgs e)
     {
         if (e.DataView.Contains(Windows.ApplicationModel.DataTransfer.StandardDataFormats.StorageItems))
@@ -243,60 +576,27 @@ public sealed partial class MainPage : Page
         if (!e.DataView.Contains(Windows.ApplicationModel.DataTransfer.StandardDataFormats.StorageItems)) return;
         var items = await e.DataView.GetStorageItemsAsync();
         var first = items.FirstOrDefault();
-        if (first is not null && File.Exists(first.Path))
-            await ViewModel.OpenExternalAsync(first.Path);
-        else if (first is not null && Directory.Exists(first.Path))
-            await ViewModel.NavigateToAsync(first.Path);
+        if (first is null) return;
+
+        if (Directory.Exists(first.Path)) await CreateTabAsync(first.Path);
+        else if (File.Exists(first.Path)) App.OpenViewerWindow(first.Path);
     }
 
-    // ── Column splitters ────────────────────────────────────────────
-    private void Splitter_PointerEntered(object sender, PointerRoutedEventArgs e)
+    // ── First-run guide ─────────────────────────────────────────────
+    private void Page_Loaded(object sender, RoutedEventArgs e)
     {
-        if (sender is Border b)
-            b.Background = (Brush)Application.Current.Resources["ControlFillColorSecondaryBrush"];
+        // Nothing to do here yet: tab creation is driven by MainTabs_Loaded.
     }
 
-    private void Splitter_PointerExited(object sender, PointerRoutedEventArgs e)
+    private async void WelcomeTip_ActionClick(TeachingTip sender, object args)
     {
-        if (sender is Border b && _activeSplitter is null)
-            b.Background = new SolidColorBrush(Microsoft.UI.Colors.Transparent);
+        sender.IsOpen = false;
+        await CreateTabAsync(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile));
     }
 
-    private void Splitter_PointerPressed(object sender, PointerRoutedEventArgs e)
+    private void WelcomeTip_Closed(TeachingTip sender, TeachingTipClosedEventArgs args)
     {
-        if (sender is not Border b) return;
-        _activeSplitter = b;
-        _dragStartX = e.GetCurrentPoint(BodyGrid).Position.X;
-        int which = b.Tag is string s ? int.Parse(s) : 0;
-        _startWidth = which == 0 ? LeftColumn.ActualWidth : PreviewColumn.ActualWidth;
-        b.CapturePointer(e.Pointer);
-        e.Handled = true;
-    }
-
-    private void Splitter_PointerMoved(object sender, PointerRoutedEventArgs e)
-    {
-        if (_activeSplitter is null || sender is not Border b) return;
-        double dx = e.GetCurrentPoint(BodyGrid).Position.X - _dragStartX;
-        int which = b.Tag is string s ? int.Parse(s) : 0;
-        if (which == 0)
-        {
-            LeftColumn.Width = new GridLength(
-                Math.Clamp(_startWidth + dx, LeftColumn.MinWidth, LeftColumn.MaxWidth));
-        }
-        else
-        {
-            double max = Math.Max(PreviewColumn.MinWidth, BodyGrid.ActualWidth - ListColumn.ActualWidth - 20);
-            PreviewColumn.Width = new GridLength(Math.Clamp(_startWidth - dx, PreviewColumn.MinWidth, max));
-        }
-    }
-
-    private void Splitter_PointerReleased(object sender, PointerRoutedEventArgs e)
-    {
-        if (sender is Border b)
-        {
-            b.ReleasePointerCapture(e.Pointer);
-            b.Background = new SolidColorBrush(Microsoft.UI.Colors.Transparent);
-        }
-        _activeSplitter = null;
+        App.Settings.HasSeenWelcome = true;
+        App.Settings.Save();
     }
 }

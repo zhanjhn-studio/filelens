@@ -39,6 +39,14 @@ public sealed class MainViewModel : Observable
     private CancellationTokenSource? _loadCts;
     private CancellationTokenSource? _previewCts;
 
+    /// <summary>
+    /// Raised for problems the user needs to notice (missing folder, access
+    /// denied, unopenable file). The page turns these into an InfoBar.
+    /// </summary>
+    public event EventHandler<string>? ErrorRaised;
+
+    private void ReportError(string message) => ErrorRaised?.Invoke(this, message);
+
     public ObservableCollection<FileLocation> Places { get; } = new();
     public ObservableCollection<FileLocation> Drives { get; } = new();
     public ObservableCollection<FileItem> Items { get; } = new();
@@ -182,7 +190,13 @@ public sealed class MainViewModel : Observable
 
     public async Task NavigateToAsync(string path, bool addToHistory = true)
     {
-        if (!Directory.Exists(path)) return;
+        if (string.IsNullOrEmpty(path)) return;
+        if (!Directory.Exists(path))
+        {
+            Status = $"找不到文件夹：{path}";
+            ReportError($"找不到文件夹：{path}");
+            return;
+        }
 
         _loadCts?.Cancel();
         _loadCts = new CancellationTokenSource();
@@ -392,8 +406,39 @@ public sealed class MainViewModel : Observable
 
     public void OpenWithDefaultApp(string path)
     {
-        try { Process.Start(new ProcessStartInfo(path) { UseShellExecute = true }); }
-        catch (Exception ex) { Status = $"无法打开：{ex.Message}"; }
+        try
+        {
+            if (!File.Exists(path))
+            {
+                ReportError($"文件已不存在：{path}");
+                return;
+            }
+            Process.Start(new ProcessStartInfo(path) { UseShellExecute = true });
+        }
+        catch (Exception ex)
+        {
+            Status = $"无法打开：{ex.Message}";
+            ReportError($"无法打开“{Path.GetFileName(path)}”：{ex.Message}");
+        }
+    }
+
+    /// <summary>
+    /// Previews a specific file even when it is not part of the current
+    /// listing (used by single-file tabs and the command line).
+    /// </summary>
+    public async Task PreviewFileDirectAsync(string path)
+    {
+        if (!File.Exists(path))
+        {
+            ReportError($"文件已不存在：{path}");
+            return;
+        }
+        var item = FileSystemService.ToItem(
+            Path.GetFileName(path), path, false, new FileInfo(path).Length, File.GetLastWriteTimeUtc(path));
+        _selectedItem = item;
+        OnPropertyChanged(nameof(SelectedItem));
+        OnPropertyChanged(nameof(SelectedMetadata));
+        await LoadPreviewAsync(item);
     }
 
     public void RevealInExplorer(string path)
@@ -403,7 +448,11 @@ public sealed class MainViewModel : Observable
             Process.Start(new ProcessStartInfo("explorer.exe", $"/select,\"{path}\"")
             { UseShellExecute = true });
         }
-        catch (Exception ex) { Status = $"无法定位：{ex.Message}"; }
+        catch (Exception ex)
+        {
+            Status = $"无法定位：{ex.Message}";
+            ReportError($"无法在资源管理器中定位：{ex.Message}");
+        }
     }
 
     public void CopyPath(string path)
@@ -426,7 +475,20 @@ public sealed class MainViewModel : Observable
 
         var ct = _previewCts.Token;
         Status = $"正在预览 {item.Name} …";
-        var result = await _preview.PreviewAsync(item, ct);
+        PreviewResult result;
+        try
+        {
+            result = await _preview.PreviewAsync(item, ct);
+        }
+        catch (OperationCanceledException)
+        {
+            return;
+        }
+        catch (Exception ex)
+        {
+            result = PreviewResult.Placeholder(item, $"预览失败：{ex.Message}");
+            ReportError($"预览“{item.Name}”失败：{ex.Message}");
+        }
         if (ct.IsCancellationRequested) return;
         PreviewResult = result;
         Status = $"{item.Name} · {item.SizeText}";

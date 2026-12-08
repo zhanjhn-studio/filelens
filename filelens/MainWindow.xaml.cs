@@ -26,7 +26,7 @@ public sealed partial class MainWindow : Window
     private void ThemeButton_Click(object sender, RoutedEventArgs e)
     {
         if (RootFrame.Content is not MainPage page) return;
-        var next = page.ViewModel.Theme switch
+        var next = page.CurrentTheme switch
         {
             ElementTheme.Light => ElementTheme.Dark,
             ElementTheme.Dark => ElementTheme.Default,

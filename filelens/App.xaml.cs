@@ -18,9 +18,33 @@ public partial class App : Application
     /// <summary>True when launched straight at a file, which opens a viewer window.</summary>
     public static bool StartIsFile { get; private set; }
 
+    /// <summary>Settings shared by every window of this process.</summary>
+    public static Services.AppSettings Settings { get; private set; } = new();
+
     public App()
     {
         InitializeComponent();
+        Settings = Services.AppSettings.Load();
+        UnhandledException += (_, e) => LogCrash(e.Exception);
+    }
+
+    /// <summary>
+    /// Minimal crash trail. WinUI turns unhandled exceptions into an opaque
+    /// 0xc000027b fault, so the message is kept on disk for diagnosis.
+    /// </summary>
+    internal static void LogCrash(Exception ex) => LogText(ex.ToString());
+
+    internal static void LogText(string text)
+    {
+        try
+        {
+            var dir = Path.Combine(
+                Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "FileLens");
+            Directory.CreateDirectory(dir);
+            File.AppendAllText(Path.Combine(dir, "crash.log"),
+                $"--- {DateTime.Now:O} ---{Environment.NewLine}{text}{Environment.NewLine}");
+        }
+        catch { }
     }
 
     protected override void OnLaunched(Microsoft.UI.Xaml.LaunchActivatedEventArgs args)
@@ -35,6 +59,53 @@ public partial class App : Application
             : new MainWindow();
 
         _window.Activate();
+    }
+
+    /// <summary>
+    /// Opens a file in its own viewer window. A fresh process is started for
+    /// each request so several previews can be on screen at once — a second
+    /// window inside this process would need its own dispatcher plumbing.
+    /// </summary>
+    public static void OpenViewerWindow(string path)
+    {
+        if (string.IsNullOrEmpty(path) || !File.Exists(path)) return;
+
+        var exe = Environment.ProcessPath;
+        if (string.IsNullOrEmpty(exe)) return;
+
+        try
+        {
+            var psi = new System.Diagnostics.ProcessStartInfo(exe) { UseShellExecute = false };
+            psi.ArgumentList.Add("--path");
+            psi.ArgumentList.Add(path);
+            System.Diagnostics.Process.Start(psi);
+        }
+        catch
+        {
+            try
+            {
+                System.Diagnostics.Process.Start(
+                    new System.Diagnostics.ProcessStartInfo(path) { UseShellExecute = true });
+            }
+            catch { }
+        }
+    }
+
+    /// <summary>Starts another browser window on a folder.</summary>
+    public static void OpenBrowserWindow(string folder)
+    {
+        if (string.IsNullOrEmpty(folder) || !Directory.Exists(folder)) return;
+        var exe = Environment.ProcessPath;
+        if (string.IsNullOrEmpty(exe)) return;
+
+        try
+        {
+            var psi = new System.Diagnostics.ProcessStartInfo(exe) { UseShellExecute = false };
+            psi.ArgumentList.Add("--path");
+            psi.ArgumentList.Add(folder);
+            System.Diagnostics.Process.Start(psi);
+        }
+        catch { }
     }
 
     internal static string? ParseStartPath(string[] argv)

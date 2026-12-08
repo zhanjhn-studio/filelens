@@ -35,7 +35,11 @@ public sealed partial class PreviewHost : UserControl
     public async Task RenderAsync(PreviewResult? result)
     {
         ReleaseMedia();
-        _webView = null;
+        if (_webView is not null)
+        {
+            try { _webView.Close(); } catch { }
+            _webView = null;
+        }
         HostRoot.Children.Clear();
         if (result is null) return;
 
@@ -106,6 +110,9 @@ public sealed partial class PreviewHost : UserControl
                 ? Brush("CardBackgroundFillColorDefaultBrush")
                 : new SolidColorBrush(Colors.White);
         };
+
+        root.Children.Add(toolbar);
+        root.Children.Add(border);
 
         root.Children.Add(toolbar);
         root.Children.Add(border);
@@ -694,6 +701,43 @@ public sealed partial class PreviewHost : UserControl
         {
             try { _player.Pause(); _player.Source = null; _player.Dispose(); } catch { }
             _player = null;
+        }
+    }
+
+    /// <summary>
+    /// Tears down everything that holds a native resource (MediaPlayer,
+    /// WebView2). Called when the owning tab is closed so closed tabs do not
+    /// keep decoders or browser processes alive.
+    /// </summary>
+    public void ReleaseAll()
+    {
+        ReleaseMedia();
+
+        if (_webView is not null)
+        {
+            try { _webView.Close(); } catch { }
+            _webView = null;
+        }
+
+        // Walk the tree: the 3D viewport creates its own WebView2 that is not
+        // tracked in a field.
+        foreach (var view in Descendants(HostRoot).OfType<WebView2>().ToList())
+        {
+            try { view.Close(); } catch { }
+            try { view.CoreWebView2?.Stop(); } catch { }
+        }
+
+        HostRoot.Children.Clear();
+    }
+
+    private static IEnumerable<DependencyObject> Descendants(DependencyObject root)
+    {
+        int count = VisualTreeHelper.GetChildrenCount(root);
+        for (int i = 0; i < count; i++)
+        {
+            var child = VisualTreeHelper.GetChild(root, i);
+            yield return child;
+            foreach (var nested in Descendants(child)) yield return nested;
         }
     }
 }
