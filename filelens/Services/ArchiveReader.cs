@@ -161,41 +161,43 @@ internal static class ArchiveReader
         catch { return null; }
     }
 
-    // ── bsdtar: decompress a bare .bz2 / .xz to bytes ───────────────
+    // ── Bare .bz2 / .xz / .zst streams ──────────────────────────────
     /// <summary>
-    /// bsdtar only understands these codecs inside a tar container, so a bare
-    /// stream is decompressed by feeding it as the sole member of a synthetic
-    /// archive. Returns null when the file isn't a supported stream.
+    /// Decompresses a single-file stream. Uses the platform's own decoders
+    /// (bzip2 / xz / zstd) when they are installed, which is the only reliable
+    /// way to handle these codecs without bundling a native library.
+    /// Returns null when no decoder is available for the format.
     /// </summary>
     public static byte[]? DecompressStream(string path, string ext)
     {
-        var tar = FindTar();
-        if (tar is null) return null;
+        var tool = FindStreamTool(ext);
+        if (tool is null) return null;
 
         string? tempDir = null;
         try
         {
-            tempDir = Path.Combine(Path.GetTempPath(), "filelens-arc-" + Guid.NewGuid().ToString("N"));
+            tempDir = Path.Combine(Path.GetTempPath(), "filelens-dec-" + Guid.NewGuid().ToString("N"));
             Directory.CreateDirectory(tempDir);
 
-            // bsdtar can decompress a stream when it is given a .tar suffix,
-            // so hand it a hard-linked copy carrying the container's filter
-            // extension: e.g. "unit.tar.bz2" is read as a bzip2 tarball.
-            var linkName = "unit.tar" + ext;
-            var linkPath = Path.Combine(tempDir, linkName);
-            try { File.Copy(path, linkPath, overwrite: true); }
-            catch { return null; }
+            // Stage a copy inside the temp dir so the tool writes beside it and
+            // the user's original file is never touched.
+            var staged = Path.Combine(tempDir, "payload" + ext);
+            File.Copy(path, staged, overwrite: true);
 
-            var (code, _, _) = Run(tar, new[] { "-xf", linkPath, "-C", tempDir }, 20000);
-            // A real tar payload extracts; a bare stream fails here, which is
-            // the honest signal that raw decompression isn't available.
+            var (code, _, _) = Run(tool, new[] { "-d", "-f", staged }, 20000);
             if (code != 0) return null;
 
-            var produced = Directory.GetFiles(tempDir, "*", SearchOption.AllDirectories)
-                .Where(f => !string.Equals(f, linkPath, StringComparison.OrdinalIgnoreCase))
-                .OrderByDescending(f => new FileInfo(f).Length)
-                .FirstOrDefault();
-            return produced is null ? null : File.ReadAllBytes(produced);
+            var produced = Path.Combine(tempDir, "payload");
+            if (!File.Exists(produced))
+            {
+                produced = Directory.GetFiles(tempDir)
+                    .FirstOrDefault(f => !string.Equals(f, staged, StringComparison.OrdinalIgnoreCase)) ?? "";
+            }
+            if (!File.Exists(produced)) return null;
+
+            var info = new FileInfo(produced);
+            if (info.Length > MaxInflate) return null;
+            return File.ReadAllBytes(produced);
         }
         catch { return null; }
         finally
@@ -203,6 +205,46 @@ internal static class ArchiveReader
             if (tempDir is not null)
                 try { Directory.Delete(tempDir, recursive: true); } catch { }
         }
+    }
+
+    /// <summary>Locates a command-line decoder capable of the given stream suffix.</summary>
+    private static string? FindStreamTool(string ext)
+    {
+        var names = ext.ToLowerInvariant() switch
+        {
+            ".bz2" => new[] { "bzip2.exe", "bunzip2.exe" },
+            ".xz" or ".lzma" => new[] { "xz.exe", "unxz.exe" },
+            ".zst" => new[] { "zstd.exe" },
+            _ => Array.Empty<string>(),
+        };
+        if (names.Length == 0) return null;
+
+        // Well-known install locations first, then whatever PATH offers.
+        var dirs = new List<string>
+        {
+            @"C:\Program Files\Git\usr\bin",
+            @"C:\Program Files\Git\mingw64\bin",
+            @"C:\msys64\usr\bin",
+            @"C:\msys64\ucrt64\bin",
+        };
+        dirs.AddRange((Environment.GetEnvironmentVariable("PATH") ?? "")
+            .Split(';', StringSplitOptions.RemoveEmptyEntries)
+            .Select(d => d.Trim()));
+
+        foreach (var name in names)
+        {
+            foreach (var dir in dirs)
+            {
+                if (dir.Length == 0) continue;
+                try
+                {
+                    var candidate = Path.Combine(dir, name);
+                    if (File.Exists(candidate)) return candidate;
+                }
+                catch { }
+            }
+        }
+        return null;
     }
 
     /// <summary>Extracts one entry from any bsdtar-supported archive into a temp folder.</summary>

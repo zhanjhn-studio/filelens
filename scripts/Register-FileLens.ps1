@@ -58,6 +58,13 @@ $AppDir  = Split-Path $ExePath -Parent
 $Icon    = Join-Path $AppDir 'Assets\AppIcon.ico'
 if (-not (Test-Path $Icon)) { $Icon = $ExePath }
 
+# Shell entries use the built-in Windows "preview" (magnifier) glyph rather
+# than the product logo, so the context menu reads as an action, not a brand.
+$PreviewIconDll = Join-Path $env:SystemRoot 'System32\imageres.dll'
+$PreviewIconRef = "$PreviewIconDll,-166"
+# Fall back to the app icon only when the system image library is unavailable.
+if (-not (Test-Path $PreviewIconDll)) { $PreviewIconRef = "$Icon,0" }
+
 Write-Host "FileLens     : $ExePath"
 Write-Host "图标         : $Icon"
 Write-Host ''
@@ -88,7 +95,7 @@ $caps = 'HKCU:\Software\FileLens\Capabilities'
 New-Item -Path $caps -Force | Out-Null
 Set-ItemProperty -Path $caps -Name 'ApplicationName'    -Value 'FileLens 万览'
 Set-ItemProperty -Path $caps -Name 'ApplicationDescription' -Value '本地优先的全格式文件预览器'
-Set-ItemProperty -Path $caps -Name 'ApplicationIcon'    -Value "$Icon,0"
+Set-ItemProperty -Path $caps -Name 'ApplicationIcon'    -Value $PreviewIconRef
 
 New-Item -Path "$caps\FileAssociations" -Force | Out-Null
 # Formats FileLens renders natively, plus a few generic text ones.
@@ -121,7 +128,7 @@ $contextTargets = @(
 )
 foreach ($key in $contextTargets) {
     & reg.exe add "$key" /ve /d "用 FileLens 预览" /f | Out-Null
-    & reg.exe add "$key" /v Icon /d "$Icon,0" /f | Out-Null
+    & reg.exe add "$key" /v Icon /d "$PreviewIconRef" /f | Out-Null
     & reg.exe add "$key\command" /ve /d "$exeQuoted" /f | Out-Null
 }
 Write-Host '[3/4] 已添加右键菜单「用 FileLens 预览」'

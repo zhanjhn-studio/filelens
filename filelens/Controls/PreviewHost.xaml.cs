@@ -120,14 +120,62 @@ public sealed partial class PreviewHost : UserControl
         }
         catch
         {
-            root.Children.Add(new TextBlock
+            // Second attempt: ask WIC for a scaled decode. Some large or
+            // slightly non-conforming files fail the default path but decode
+            // fine when the decoder is told to subsample first.
+            if (!await TryScaledDecodeAsync(image, r.ImagePath!))
             {
-                Text = "系统缺少该图像格式的编解码器，无法解码。",
-                Foreground = Brush("TextFillColorSecondaryBrush"),
-                FontSize = 12,
-            });
+                root.Children.Add(new TextBlock
+                {
+                    Text = "此图像无法解码显示。",
+                    Foreground = Brush("TextFillColorSecondaryBrush"),
+                    FontSize = 12,
+                });
+            }
         }
         return root;
+    }
+
+    /// <summary>
+    /// Decodes through BitmapDecoder with an explicit decode-pixel box, which
+    /// succeeds for images the default BitmapImage path rejects (huge
+    /// dimensions, unusual colour profiles, truncated tails).
+    /// </summary>
+    private static async Task<bool> TryScaledDecodeAsync(Image target, string path)
+    {
+        try
+        {
+            var file = await StorageFile.GetFileFromPathAsync(path);
+            using var stream = await file.OpenAsync(FileAccessMode.Read);
+            var decoder = await Windows.Graphics.Imaging.BitmapDecoder.CreateAsync(stream);
+
+            const uint maxEdge = 4096;
+            uint w = decoder.PixelWidth, h = decoder.PixelHeight;
+            var transform = new Windows.Graphics.Imaging.BitmapTransform();
+            if (w > maxEdge || h > maxEdge)
+            {
+                double scale = Math.Min((double)maxEdge / w, (double)maxEdge / h);
+                transform.ScaledWidth = Math.Max(1u, (uint)(w * scale));
+                transform.ScaledHeight = Math.Max(1u, (uint)(h * scale));
+                transform.InterpolationMode = Windows.Graphics.Imaging.BitmapInterpolationMode.Fant;
+            }
+
+            using var bitmap = await decoder.GetSoftwareBitmapAsync(
+                Windows.Graphics.Imaging.BitmapPixelFormat.Bgra8,
+                Windows.Graphics.Imaging.BitmapAlphaMode.Premultiplied,
+                transform,
+                Windows.Graphics.Imaging.ExifOrientationMode.RespectExifOrientation,
+                Windows.Graphics.Imaging.ColorManagementMode.ColorManageToSRgb);
+
+            var source = new Microsoft.UI.Xaml.Media.Imaging.SoftwareBitmapSource();
+            await source.SetBitmapAsync(bitmap);
+            target.Source = source;
+            return true;
+        }
+        catch
+        {
+            return false;
+        }
     }
 
     // ── Text / hex ──────────────────────────────────────────────────
@@ -180,13 +228,6 @@ public sealed partial class PreviewHost : UserControl
         };
         _media.TransportControls.IsCompact = r.IsAudio;
         root.Children.Add(_media);
-        root.Children.Add(new TextBlock
-        {
-            Text = "能否播放取决于系统已安装的编解码器；不支持时可点击右上角「…」用默认应用打开。",
-            FontSize = 11,
-            TextWrapping = TextWrapping.Wrap,
-            Foreground = Brush("TextFillColorTertiaryBrush"),
-        });
         return root;
     }
 
@@ -340,7 +381,7 @@ public sealed partial class PreviewHost : UserControl
         {
             frame.Child = new TextBlock
             {
-                Text = "需要 WebView2 运行时才能显示三维视口。",
+                Text = "三维视口未能初始化。",
                 FontSize = 12,
                 TextWrapping = TextWrapping.Wrap,
                 Margin = new Thickness(16),

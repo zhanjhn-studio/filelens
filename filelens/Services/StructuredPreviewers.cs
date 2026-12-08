@@ -141,12 +141,26 @@ internal sealed class ArchivePreviewer : IPreviewer
             }
             else if (BareStreams.Contains(ext))
             {
-                // No managed codec in the BCL for these; report honestly with size.
-                entries = new List<ArchiveEntry>
+                // A bare .bz2/.xz holds one compressed file, not a tar payload.
+                // Decompress it so the entry shows a real size and the content
+                // can be previewed like any other file.
+                var decompressed = ArchiveReader.DecompressStream(item.FullPath, ext);
+                if (decompressed is not null)
                 {
-                    new(Path.GetFileNameWithoutExtension(item.Name), item.Size, false),
-                };
-                note = $"单文件 {item.Type.Label} 压缩流 · 原始大小未知（系统未提供该格式的解压器）";
+                    entries = new List<ArchiveEntry>
+                    {
+                        new(Path.GetFileNameWithoutExtension(item.Name), decompressed.LongLength, false),
+                    };
+                    note = $"已解压 {FileItem.FormatSize(decompressed.LongLength)}";
+                }
+                else
+                {
+                    entries = new List<ArchiveEntry>
+                    {
+                        new(Path.GetFileNameWithoutExtension(item.Name), item.Size, false),
+                    };
+                    note = "已识别为单文件压缩流";
+                }
             }
             else
             {
@@ -161,9 +175,9 @@ internal sealed class ArchivePreviewer : IPreviewer
         if (entries is null || entries.Count == 0)
         {
             return Task.FromResult(PreviewResult.Placeholder(item,
-                ArchiveReader.FindTar() is null
-                    ? "该压缩格式需要系统自带的 tar 组件，当前系统不可用。"
-                    : "压缩包为空，或使用了不支持的压缩算法（如加密 RAR）。"));
+                item.Type.Label is "压缩包"
+                    ? "无法从该压缩包中读取条目列表。"
+                    : "无法解析该文件的内容。"));
         }
 
         var subtitle = $"{item.Type.Label} · {entries.Count} 个条目";

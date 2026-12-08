@@ -213,7 +213,7 @@ filelens.exe "D:\报告\示例.pdf"                    # 尾参数形式（供�
 
 - **桌面快捷方式** `FileLens 万览.lnk`
 - **开始菜单条目** `FileLens 万览`
-- **右键菜单**「用 FileLens 预览」，对任意文件与文件夹生效
+| **右键菜单**「用 FileLens 预览」，对任意文件与文件夹生效（使用系统放大镜图标，而非产品 logo） |
 - **「打开方式」列表**：涵盖 28 种常见格式（文本、图像、PDF、音视频、压缩包、3D 模型、字体、字幕、数据库等）
 
 脚本会自动定位最近一次构建的 `filelens.exe`；也可显式指定：
@@ -404,7 +404,7 @@ filelens\bin\Release\net10.0-windows10.0.26100.0\win-x64\publish\
 
 - **三维模型**：使用 WebGL 实时渲染，支持轨道旋转、滚轮缩放、右键平移、线框模式与地面网格；FBX / USDZ / 3DS 等二进制场景格式暂不支持几何解析
 - **Office 版式**：DOCX / XLSX / PPTX / ODF 提取文字与表格数据，不还原复杂版式、图表、SmartArt 与精确字体度量
-- **压缩格式**：ZIP / TAR / GZ / TGZ 由托管代码解析；RAR / 7Z / TAR.BZ2 / TAR.XZ 借助系统自带的 `tar.exe`（Windows 10 1809+）；裸 `.bz2` / `.xz` 单文件流无法解压，仅显示文件信息
+- **压缩格式**：ZIP / TAR / GZ / TGZ 由托管代码解析；RAR / 7Z / TAR.BZ2 / TAR.XZ 借助系统自带的 `tar.exe`（Windows 10 1809+）；裸 `.bz2` / `.xz` / `.zst` 单文件流使用系统中已安装的 `bzip2` / `xz` / `zstd` 解码
 - **媒体编解码**：能否播放取决于系统已安装的编解码器；不支持时可用默认应用打开
 - **PDF / HTML**：依赖系统 WebView2 Runtime；HTML 会剥离脚本、表单、iframe 与远程资源
 - **字体样张**：解析 name 表的字体信息，样张使用系统默认字体渲染（WinUI 无法从任意文件路径加载字体）
