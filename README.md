@@ -1,5 +1,7 @@
 <div align="center">
 
+<img src="assets/logo-512.png" width="112" alt="FileLens 万览" />
+
 # FileLens 万览
 
 ### 看清每一种文件 · 本地优先的全格式文件预览器

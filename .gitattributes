@@ -1,0 +1,11 @@
+# Keep repository content in LF; let Windows clients check out CRLF only if
+# they explicitly opt in. Normalising here avoids phantom "modified" entries.
+* text=auto eol=lf
+*.png binary
+*.ico binary
+*.jpg binary
+*.jpeg binary
+*.gif binary
+*.webp binary
+*.pdf binary
+*.zip binary
