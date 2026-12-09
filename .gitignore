@@ -21,3 +21,8 @@ AppPackages/
 BundleArtifacts/
 Package.StoreAssociation.xml
 _pkginfo.txt
+
+# Team discussion material (not part of the source tree)
+*.docx
+docs/team/
+
