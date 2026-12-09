@@ -19,6 +19,30 @@ public sealed class FileItem : Observable
     public string Glyph => Type.Glyph;
     public string Accent => Type.Accent;
 
+    /// <summary>
+    /// The accent as a real colour, so a template can tint a background while
+    /// the glyph itself stays fully saturated.
+    /// </summary>
+    public Windows.UI.Color AccentColor
+    {
+        get
+        {
+            var hex = (Type.Accent ?? "").TrimStart('#');
+            if (hex.Length == 6)
+            {
+                try
+                {
+                    return Windows.UI.Color.FromArgb(255,
+                        Convert.ToByte(hex[..2], 16),
+                        Convert.ToByte(hex[2..4], 16),
+                        Convert.ToByte(hex[4..6], 16));
+                }
+                catch { }
+            }
+            return Windows.UI.Color.FromArgb(255, 122, 135, 148);
+        }
+    }
+
     private bool _isSelected;
     public bool IsSelected
     {

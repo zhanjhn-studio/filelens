@@ -43,27 +43,64 @@ public sealed partial class PreviewHost : UserControl
         HostRoot.Children.Clear();
         if (result is null) return;
 
-        UIElement? content = result.Kind switch
+        try
         {
-            PreviewKind.Image => await BuildImageAsync(result),
-            PreviewKind.Text or PreviewKind.Code or PreviewKind.Json => BuildText(result),
-            PreviewKind.Hex => BuildHex(result),
-            PreviewKind.Media => BuildMedia(result),
-            PreviewKind.WebView => BuildWebView(result),
-            PreviewKind.Document => BuildDocument(result),
-            PreviewKind.Spreadsheet => BuildSpreadsheet(result),
-            PreviewKind.Archive => BuildArchive(result),
-            PreviewKind.Model3D => await BuildModel3DAsync(result),
-            PreviewKind.Font => BuildFont(result),
-            PreviewKind.Email => BuildEmail(result),
-            PreviewKind.Database => BuildDatabase(result),
-            PreviewKind.Subtitle => BuildSubtitle(result),
-            PreviewKind.Placeholder => BuildPlaceholder(result),
-            PreviewKind.Empty => BuildEmpty(),
-            _ => null,
-        };
+            UIElement? content = result.Kind switch
+            {
+                PreviewKind.Image => await BuildImageAsync(result),
+                PreviewKind.Text or PreviewKind.Code or PreviewKind.Json => BuildText(result),
+                PreviewKind.Hex => BuildHex(result),
+                PreviewKind.Media => BuildMedia(result),
+                PreviewKind.WebView => BuildWebView(result),
+                PreviewKind.Document => BuildDocument(result),
+                PreviewKind.Spreadsheet => BuildSpreadsheet(result),
+                PreviewKind.Archive => BuildArchive(result),
+                PreviewKind.Model3D => await BuildModel3DAsync(result),
+                PreviewKind.Font => BuildFont(result),
+                PreviewKind.Email => BuildEmail(result),
+                PreviewKind.Database => BuildDatabase(result),
+                PreviewKind.Subtitle => BuildSubtitle(result),
+                PreviewKind.Placeholder => BuildPlaceholder(result),
+                PreviewKind.Empty => BuildEmpty(),
+                _ => null,
+            };
 
-        if (content is not null) HostRoot.Children.Add(content);
+            if (content is not null) HostRoot.Children.Add(content);
+        }
+        catch (Exception ex)
+        {
+            // A renderer must never leave the panel blank without a reason.
+            HostRoot.Children.Add(BuildRenderError(result, ex));
+        }
+    }
+
+    /// <summary>Visible failure state so a broken renderer is diagnosable.</summary>
+    private static UIElement BuildRenderError(PreviewResult r, Exception ex)
+    {
+        var panel = new StackPanel { Spacing = 10, MaxWidth = 460 };
+        panel.Children.Add(new TextBlock
+        {
+            Text = $"无法预览“{r.Title}”",
+            FontSize = 13,
+            FontWeight = Microsoft.UI.Text.FontWeights.SemiBold,
+            TextWrapping = TextWrapping.Wrap,
+        });
+        panel.Children.Add(new TextBlock
+        {
+            Text = ex.Message,
+            FontSize = 11,
+            TextWrapping = TextWrapping.Wrap,
+            IsTextSelectionEnabled = true,
+            Foreground = Brush("TextFillColorSecondaryBrush"),
+        });
+
+        return new Border
+        {
+            Background = Brush("CardBackgroundFillColorDefaultBrush"),
+            CornerRadius = new CornerRadius(8),
+            Padding = new Thickness(16),
+            Child = panel,
+        };
     }
 
     // ── Image ───────────────────────────────────────────────────────
@@ -110,9 +147,6 @@ public sealed partial class PreviewHost : UserControl
                 ? Brush("CardBackgroundFillColorDefaultBrush")
                 : new SolidColorBrush(Colors.White);
         };
-
-        root.Children.Add(toolbar);
-        root.Children.Add(border);
 
         root.Children.Add(toolbar);
         root.Children.Add(border);
@@ -647,10 +681,53 @@ public sealed partial class PreviewHost : UserControl
 
     private static UIElement BuildEmpty()
     {
-        var sp = new StackPanel { HorizontalAlignment = HorizontalAlignment.Center, Spacing = 10, Margin = new Thickness(0, 48, 0, 0) };
-        sp.Children.Add(new FontIcon { Glyph = "\uE8B7", FontSize = 52, Foreground = Brush("TextFillColorTertiaryBrush"), HorizontalAlignment = HorizontalAlignment.Center });
-        sp.Children.Add(new TextBlock { Text = "选择一个文件开始预览", FontSize = 14, Foreground = Brush("TextFillColorSecondaryBrush"), HorizontalAlignment = HorizontalAlignment.Center });
-        sp.Children.Add(new TextBlock { Text = "图片 · 音视频 · Office · PDF · 压缩包 · 3D · 字体 · 数据库 · 文本 · JSON · 十六进制", FontSize = 11, TextWrapping = TextWrapping.Wrap, TextAlignment = TextAlignment.Center, MaxWidth = 360, Foreground = Brush("TextFillColorTertiaryBrush"), HorizontalAlignment = HorizontalAlignment.Center });
+        var sp = new StackPanel
+        {
+            HorizontalAlignment = HorizontalAlignment.Center,
+            VerticalAlignment = VerticalAlignment.Center,
+            Spacing = 14,
+            Margin = new Thickness(0, 40, 0, 24),
+            MaxWidth = 340,
+        };
+
+        var badge = new Border
+        {
+            Width = 68, Height = 68,
+            CornerRadius = new CornerRadius(20),
+            Background = Brush("SubtleFillColorSecondaryBrush"),
+            HorizontalAlignment = HorizontalAlignment.Center,
+        };
+        badge.Child = new FontIcon
+        {
+            Glyph = "\uE7C3",
+            FontSize = 30,
+            HorizontalAlignment = HorizontalAlignment.Center,
+            VerticalAlignment = VerticalAlignment.Center,
+            Foreground = Brush("TextFillColorSecondaryBrush"),
+        };
+        sp.Children.Add(badge);
+
+        var heading = new TextBlock
+        {
+            Text = "选择一个文件开始预览",
+            FontSize = 15,
+            FontWeight = Microsoft.UI.Text.FontWeights.SemiBold,
+            HorizontalAlignment = HorizontalAlignment.Center,
+        };
+        sp.Children.Add(heading);
+
+        var hint = new TextBlock
+        {
+            Text = "图片 · 音视频 · Office · PDF · 压缩包 · 3D · 字体 · 数据库 · 代码",
+            FontSize = 11,
+            LineHeight = 18,
+            TextWrapping = TextWrapping.Wrap,
+            TextAlignment = TextAlignment.Center,
+            Foreground = Brush("TextFillColorTertiaryBrush"),
+            HorizontalAlignment = HorizontalAlignment.Center,
+        };
+        sp.Children.Add(hint);
+
         return sp;
     }
 

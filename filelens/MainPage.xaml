@@ -23,7 +23,7 @@
         </Grid.RowDefinitions>
 
         <!-- ── Command bar (shared by every tab, always drives the active one) ── -->
-        <Grid Grid.Row="0" Padding="12,8" ColumnSpacing="8" BorderThickness="0,0,0,1"
+        <Grid Grid.Row="0" Padding="14,10" ColumnSpacing="10" BorderThickness="0,0,0,1"
               BorderBrush="{ThemeResource DividerStrokeColorDefaultBrush}">
             <Grid.ColumnDefinitions>
                 <ColumnDefinition Width="Auto" />
