@@ -20,15 +20,26 @@
                     <ColumnDefinition Width="88" />
                     <ColumnDefinition Width="124" />
                 </Grid.ColumnDefinitions>
-                <!-- Tinted tile per file family: the colour reads at a glance. -->
+                <!-- Tinted tile per file family: the colour reads at a glance.
+                     Images swap in a real thumbnail as soon as it decodes. -->
                 <Border Width="32" Height="32" CornerRadius="8" VerticalAlignment="Center"
                         HorizontalAlignment="Left">
-                    <Border.Background>
-                        <SolidColorBrush Color="{x:Bind AccentColor}" Opacity="0.20" />
-                    </Border.Background>
-                    <FontIcon Glyph="{x:Bind Glyph}" FontSize="15"
-                              Foreground="{x:Bind Accent, Converter={StaticResource ColorBrush}}"
-                              HorizontalAlignment="Center" VerticalAlignment="Center" />
+                    <Border.Clip>
+                        <RectangleGeometry Rect="0,0,32,32" />
+                    </Border.Clip>
+                    <Grid>
+                        <Border x:Name="TileBack">
+                            <Border.Background>
+                                <SolidColorBrush Color="{x:Bind AccentColor}" Opacity="0.20" />
+                            </Border.Background>
+                        </Border>
+                        <FontIcon Glyph="{x:Bind Glyph}" FontSize="15"
+                                  Visibility="{x:Bind GlyphVisibility, Mode=OneWay}"
+                                  Foreground="{x:Bind Accent, Converter={StaticResource ColorBrush}}"
+                                  HorizontalAlignment="Center" VerticalAlignment="Center" />
+                        <Image Source="{x:Bind Thumbnail, Mode=OneWay}" Stretch="UniformToFill"
+                               Visibility="{x:Bind ThumbnailVisibility, Mode=OneWay}" />
+                    </Grid>
                 </Border>
                 <TextBlock Grid.Column="1" Text="{x:Bind Name}" VerticalAlignment="Center"
                            FontSize="13" TextTrimming="CharacterEllipsis" />

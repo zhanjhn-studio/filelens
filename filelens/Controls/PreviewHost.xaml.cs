@@ -27,6 +27,9 @@ public sealed partial class PreviewHost : UserControl
     private MediaPlayerElement? _media;
     private Windows.Media.Playback.MediaPlayer? _player;
 
+    /// <summary>True while the viewer keeps the picture fitted to the panel.</summary>
+    private bool _imageFitMode;
+
     public PreviewHost()
     {
         InitializeComponent();
@@ -111,11 +114,14 @@ public sealed partial class PreviewHost : UserControl
         var zoomOut = MakeButton("\uE108", "缩小");
         var zoomIn = MakeButton("\uE109", "放大");
         var fit = MakeButton("\uE9A6", "适应窗口");
+        var actual = MakeButton("\uE8A7", "原始大小");
         var rotate = MakeButton("\uE7AD", "旋转 90°");
         var bg = MakeButton("\uE790", "切换背景");
         toolbar.Children.Add(zoomOut); toolbar.Children.Add(zoomIn);
-        toolbar.Children.Add(fit); toolbar.Children.Add(rotate); toolbar.Children.Add(bg);
+        toolbar.Children.Add(fit); toolbar.Children.Add(actual);
+        toolbar.Children.Add(rotate); toolbar.Children.Add(bg);
 
+        // A plain border reads better than a checkerboard at this scale.
         var border = new Border
         {
             CornerRadius = new CornerRadius(8),
@@ -125,22 +131,57 @@ public sealed partial class PreviewHost : UserControl
         };
         var scroller = new ScrollViewer
         {
-            ZoomMode = ZoomMode.Enabled,
             HorizontalScrollBarVisibility = ScrollBarVisibility.Auto,
             VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
             MinHeight = 320,
             MaxHeight = 620,
         };
-        var image = new Image { Stretch = Stretch.Uniform, HorizontalAlignment = HorizontalAlignment.Center };
+        var image = new Image
+        {
+            Stretch = Stretch.Uniform,
+            HorizontalAlignment = HorizontalAlignment.Center,
+            VerticalAlignment = VerticalAlignment.Center,
+        };
         scroller.Content = image;
         border.Child = scroller;
 
-        double zoom = 1;
-        double rotation = 0;
-        zoomIn.Click += (_, _) => { zoom = Math.Min(zoom * 1.25, 8); image.Width = 600 * zoom; image.Height = 400 * zoom; };
-        zoomOut.Click += (_, _) => { zoom = Math.Max(zoom / 1.25, 0.15); image.Width = 600 * zoom; image.Height = 400 * zoom; };
-        fit.Click += (_, _) => { image.Width = double.NaN; image.Height = double.NaN; zoom = 1; };
-        rotate.Click += (_, _) => { rotation = (rotation + 90) % 360; image.RenderTransform = new RotateTransform { Angle = rotation, CenterX = 0.5, CenterY = 0.5 }; };
+        // Natural pixel size, filled in once the decoder reports it.
+        double naturalW = 0, naturalH = 0, zoom = 1, rotation = 0;
+
+        /// <summary>
+        /// Recomputes the rendered box. zoom == 1 with fit mode means "let the
+        /// panel decide"; explicit zoom sets a fixed box so scrolling works.
+        /// </summary>
+        void ApplySize()
+        {
+            if (naturalW <= 0 || naturalH <= 0) return;
+
+            if (_imageFitMode)
+            {
+                // Uniform stretch + no fixed size: the panel constrains it and
+                // the aspect ratio is preserved automatically.
+                image.Width = double.NaN;
+                image.Height = double.NaN;
+                image.Stretch = Stretch.Uniform;
+                return;
+            }
+
+            var flip = (int)(rotation / 90) % 2 == 1;
+            image.Stretch = Stretch.Fill;
+            image.Width = (flip ? naturalH : naturalW) * zoom;
+            image.Height = (flip ? naturalW : naturalH) * zoom;
+        }
+
+        zoomIn.Click += (_, _) => { _imageFitMode = false; zoom = Math.Min(zoom * 1.25, 8); ApplySize(); };
+        zoomOut.Click += (_, _) => { _imageFitMode = false; zoom = Math.Max(zoom / 1.25, 0.1); ApplySize(); };
+        fit.Click += (_, _) => { _imageFitMode = true; FitToPanel(); };
+        actual.Click += (_, _) => { _imageFitMode = false; zoom = 1; ApplySize(); };
+        rotate.Click += (_, _) =>
+        {
+            rotation = (rotation + 90) % 360;
+            image.RenderTransform = new RotateTransform { Angle = rotation, CenterX = 0.5, CenterY = 0.5 };
+            ApplySize();
+        };
         bg.Click += (_, _) =>
         {
             border.Background = border.Background is SolidColorBrush sb && sb.Color == Colors.White
@@ -151,29 +192,57 @@ public sealed partial class PreviewHost : UserControl
         root.Children.Add(toolbar);
         root.Children.Add(border);
 
+        BitmapImage? decoded = null;
         try
         {
             var file = await StorageFile.GetFileFromPathAsync(r.ImagePath!);
             using var stream = await file.OpenAsync(FileAccessMode.Read);
-            var bitmap = new BitmapImage();
-            await bitmap.SetSourceAsync(stream);
-            image.Source = bitmap;
+            decoded = new BitmapImage();
+            await decoded.SetSourceAsync(stream);
         }
-        catch
+        catch { decoded = null; }
+
+        if (decoded is null)
         {
-            // Second attempt: ask WIC for a scaled decode. Some large or
-            // slightly non-conforming files fail the default path but decode
-            // fine when the decoder is told to subsample first.
-            if (!await TryScaledDecodeAsync(image, r.ImagePath!))
-            {
-                root.Children.Add(new TextBlock
-                {
-                    Text = "此图像无法解码显示。",
-                    Foreground = Brush("TextFillColorSecondaryBrush"),
-                    FontSize = 12,
-                });
-            }
+            decoded = await TryScaledDecodeAsync(r.ImagePath!);
         }
+
+        if (decoded is null)
+        {
+            root.Children.Add(new TextBlock
+            {
+                Text = "此图像无法解码显示。",
+                Foreground = Brush("TextFillColorSecondaryBrush"),
+                FontSize = 12,
+            });
+            return root;
+        }
+
+        image.Source = decoded;
+        naturalW = decoded.PixelWidth > 0 ? decoded.PixelWidth : decoded.DecodePixelWidth;
+        naturalH = decoded.PixelHeight > 0 ? decoded.PixelHeight : 0;
+
+        // Fit mode lets the panel constrain the picture (Uniform stretch, no
+        // fixed size), so it adapts to any resize for free.
+        void FitToPanel()
+        {
+            if (naturalW <= 0 || naturalH <= 0) return;
+            _imageFitMode = true;
+            zoom = 1;
+            ApplySize();
+        }
+
+        // Start fitted, and stay fitted through window resizes and pane
+        // toggles. Layout fires SizeChanged before we can measure, so both
+        // Loaded and SizeChanged attempt a fit; FitToPanel is a no-op until
+        // real dimensions are known.
+        _imageFitMode = true;
+        scroller.SizeChanged += (_, _) => { if (_imageFitMode) FitToPanel(); };
+        scroller.Loaded += (_, _) => FitToPanel();
+        root.SizeChanged += (_, _) => { if (_imageFitMode) FitToPanel(); };
+
+        ApplySize();
+
         return root;
     }
 
@@ -182,7 +251,7 @@ public sealed partial class PreviewHost : UserControl
     /// succeeds for images the default BitmapImage path rejects (huge
     /// dimensions, unusual colour profiles, truncated tails).
     /// </summary>
-    private static async Task<bool> TryScaledDecodeAsync(Image target, string path)
+    private static async Task<BitmapImage?> TryScaledDecodeAsync(string path)
     {
         try
         {
@@ -190,32 +259,24 @@ public sealed partial class PreviewHost : UserControl
             using var stream = await file.OpenAsync(FileAccessMode.Read);
             var decoder = await Windows.Graphics.Imaging.BitmapDecoder.CreateAsync(stream);
 
+            // Ask BitmapImage for a bounded decode box; it honours the pixel
+            // budget without us re-implementing the WIC transform chain.
             const uint maxEdge = 4096;
             uint w = decoder.PixelWidth, h = decoder.PixelHeight;
-            var transform = new Windows.Graphics.Imaging.BitmapTransform();
-            if (w > maxEdge || h > maxEdge)
+            double scale = Math.Min(1.0, Math.Min((double)maxEdge / Math.Max(1, w), (double)maxEdge / Math.Max(1, h)));
+
+            using var seek = await file.OpenAsync(FileAccessMode.Read);
+            var bitmap = new BitmapImage();
+            if (scale < 1.0)
             {
-                double scale = Math.Min((double)maxEdge / w, (double)maxEdge / h);
-                transform.ScaledWidth = Math.Max(1u, (uint)(w * scale));
-                transform.ScaledHeight = Math.Max(1u, (uint)(h * scale));
-                transform.InterpolationMode = Windows.Graphics.Imaging.BitmapInterpolationMode.Fant;
+                bitmap.DecodePixelWidth = Math.Max(1, (int)(w * scale));
             }
-
-            using var bitmap = await decoder.GetSoftwareBitmapAsync(
-                Windows.Graphics.Imaging.BitmapPixelFormat.Bgra8,
-                Windows.Graphics.Imaging.BitmapAlphaMode.Premultiplied,
-                transform,
-                Windows.Graphics.Imaging.ExifOrientationMode.RespectExifOrientation,
-                Windows.Graphics.Imaging.ColorManagementMode.ColorManageToSRgb);
-
-            var source = new Microsoft.UI.Xaml.Media.Imaging.SoftwareBitmapSource();
-            await source.SetBitmapAsync(bitmap);
-            target.Source = source;
-            return true;
+            await bitmap.SetSourceAsync(seek);
+            return bitmap;
         }
         catch
         {
-            return false;
+            return null;
         }
     }
 

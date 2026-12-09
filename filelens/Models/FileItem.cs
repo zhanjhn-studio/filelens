@@ -1,4 +1,5 @@
 using System.Collections.ObjectModel;
+using Microsoft.UI.Xaml;
 
 namespace filelens.Models;
 
@@ -50,13 +51,39 @@ public sealed class FileItem : Observable
         set => Set(ref _isSelected, value);
     }
 
-    private object? _thumbnail;
+    private Microsoft.UI.Xaml.Media.Imaging.BitmapImage? _thumbnail;
     /// <summary>Lazily filled by the thumbnail service (BitmapImage / software bitmap).</summary>
-    public object? Thumbnail
+    public Microsoft.UI.Xaml.Media.Imaging.BitmapImage? Thumbnail
     {
         get => _thumbnail;
-        set => Set(ref _thumbnail, value);
+        set
+        {
+            if (Set(ref _thumbnail, value))
+            {
+                OnPropertyChanged(nameof(HasThumbnail));
+                OnPropertyChanged(nameof(ThumbnailVisibility));
+                OnPropertyChanged(nameof(GlyphVisibility));
+            }
+        }
     }
+
+    private bool _thumbnailRequested;
+
+    /// <summary>True once a load has been attempted, so we never loop on failures.</summary>
+    public bool ThumbnailRequested
+    {
+        get => _thumbnailRequested;
+        set => Set(ref _thumbnailRequested, value);
+    }
+
+    public bool HasThumbnail => _thumbnail is not null;
+
+    /// <summary>Ready-made visibilities so the template needs no converter.</summary>
+    public Visibility ThumbnailVisibility =>
+        _thumbnail is null ? Visibility.Collapsed : Visibility.Visible;
+
+    public Visibility GlyphVisibility =>
+        _thumbnail is null ? Visibility.Visible : Visibility.Collapsed;
 
     private bool _isFavorite;
     public bool IsFavorite

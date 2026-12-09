@@ -345,6 +345,40 @@ public sealed class MainViewModel : Observable
         Status = $"{Items.Count} 个项目";
         RememberRecent(path);
         RaiseNavigation();
+
+        // Thumbnails decode in the background so the list paints immediately.
+        _ = LoadThumbnailsAsync();
+    }
+
+    /// <summary>
+    /// Fills image thumbnails after the listing is already on screen. Bounded
+    /// so a folder with thousands of photos cannot stall the UI thread.
+    /// </summary>
+    private async Task LoadThumbnailsAsync()
+    {
+        var cancellation = _loadCts?.Token ?? CancellationToken.None;
+
+        foreach (var item in Items)
+        {
+            if (cancellation.IsCancellationRequested) return;
+            if (item.IsDirectory || item.HasThumbnail || item.ThumbnailRequested) continue;
+            if (!ThumbnailService.CanThumbnail(item.FullPath)) continue;
+
+            item.ThumbnailRequested = true;
+            try
+            {
+                var thumb = await ThumbnailService.LoadAsync(item.FullPath);
+                if (cancellation.IsCancellationRequested) return;
+                if (thumb is not null) item.Thumbnail = thumb;
+            }
+            catch (Exception)
+            {
+                // A single unreadable image must not abort the whole batch.
+            }
+
+            // Yield between decodes to keep scrolling responsive.
+            await Task.Delay(1);
+        }
     }
 
     public async Task OpenAsync(FileItem item)
