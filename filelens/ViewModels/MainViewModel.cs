@@ -305,8 +305,10 @@ public sealed class MainViewModel : Observable
             source = source.Where(i => i.Name.Contains(q, StringComparison.OrdinalIgnoreCase));
 
         // Optional type filter driven by the SelectorBar in the command area.
+        // Folders are navigation, not content: a "图片" filter must still let
+        // the user walk into a folder that holds pictures.
         if (TypeFilter is { Length: > 0 })
-            source = source.Where(i => MatchesTypeFilter(i, TypeFilter));
+            source = source.Where(i => i.IsDirectory || MatchesTypeFilter(i, TypeFilter));
 
         // Folders always sort first unless the user asked for a flat sort.
         IEnumerable<FileItem> ordered = SortMode switch
