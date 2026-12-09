@@ -30,3 +30,4 @@ docs/team/
 installer/payload.zip
 installer/bin/
 installer/obj/
+installer/mkicon.py
