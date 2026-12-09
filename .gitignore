@@ -26,3 +26,7 @@ _pkginfo.txt
 *.docx
 docs/team/
 
+# Installer build inputs/outputs (payload is generated from the Release build)
+installer/payload.zip
+installer/bin/
+installer/obj/
