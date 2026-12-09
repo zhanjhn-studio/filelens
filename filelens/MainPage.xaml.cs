@@ -229,6 +229,7 @@ public sealed partial class MainPage : Page
             case nameof(MainViewModel.Breadcrumbs):
             case nameof(MainViewModel.CurrentPath):
                 PathBreadcrumb.ItemsSource = vm.Breadcrumbs;
+                UpdateFavoriteVisual();
                 break;
             case nameof(MainViewModel.SearchText):
                 if (SearchBox.Text != vm.SearchText) SearchBox.Text = vm.SearchText;
@@ -434,6 +435,66 @@ public sealed partial class MainPage : Page
     private async void TabHome_Click(object sender, RoutedEventArgs e) =>
         await CreateTabAsync(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile));
 
+    // ── New folder / favourite ──────────────────────────────────────
+    private async void NewFolder_Click(object sender, RoutedEventArgs e)
+    {
+        if (ViewModel is not { } vm || string.IsNullOrEmpty(vm.CurrentPath)) return;
+
+        var box = new TextBox
+        {
+            PlaceholderText = "文件夹名称",
+            Text = "新建文件夹",
+            SelectionStart = 5,
+        };
+
+        var dialog = new ContentDialog
+        {
+            XamlRoot = XamlRoot,
+            Title = "新建文件夹",
+            Content = box,
+            PrimaryButtonText = "创建",
+            CloseButtonText = "取消",
+            DefaultButton = ContentDialogButton.Primary,
+        };
+
+        if (await dialog.ShowAsync() != ContentDialogResult.Primary) return;
+
+        if (await vm.CreateFolderAsync(box.Text))
+        {
+            NoticeBar.Title = "已创建";
+            NoticeBar.Message = $"文件夹“{box.Text.Trim()}”已创建";
+            NoticeBar.Severity = InfoBarSeverity.Success;
+            NoticeBar.IsOpen = true;
+        }
+    }
+
+    private void Favorite_Click(object sender, RoutedEventArgs e)
+    {
+        if (ViewModel is not { } vm) return;
+
+        var message = vm.ToggleFavorite();
+        if (string.IsNullOrEmpty(message)) return;
+
+        UpdateFavoriteVisual();
+        NoticeBar.Title = message;
+        NoticeBar.Message = vm.CurrentPath;
+        NoticeBar.Severity = InfoBarSeverity.Informational;
+        NoticeBar.IsOpen = true;
+    }
+
+    /// <summary>Filled star while the current folder is pinned, hollow otherwise.</summary>
+    private void UpdateFavoriteVisual()
+    {
+        if (ViewModel is not { } vm) return;
+
+        bool pinned = vm.IsFavorite(vm.CurrentPath);
+        FavoriteIcon.Glyph = pinned ? "\uE735" : "\uE734";
+        FavoriteIcon.Foreground = pinned
+            ? (Microsoft.UI.Xaml.Media.Brush)Application.Current.Resources["AccentTextFillColorPrimaryBrush"]
+            : (Microsoft.UI.Xaml.Media.Brush)Application.Current.Resources["TextFillColorPrimaryBrush"];
+        ToolTipService.SetToolTip(FavoriteButton, pinned ? "取消收藏" : "收藏当前文件夹");
+    }
+
     // ── File picker (Ctrl+O) ────────────────────────────────────────
     private async void OpenFile_Click(object sender, RoutedEventArgs e) => await PickFileAsync();
 
@@ -470,6 +531,8 @@ public sealed partial class MainPage : Page
                 case VirtualKey.W: CloseActiveTab(); e.Handled = true; return;
                 case VirtualKey.Tab: CycleTab(shift ? -1 : 1); e.Handled = true; return;
                 case VirtualKey.L: PathBreadcrumb.Focus(FocusState.Programmatic); e.Handled = true; return;
+                case VirtualKey.N when shift: NewFolder_Click(this, new RoutedEventArgs()); e.Handled = true; return;
+                case VirtualKey.D when shift: Favorite_Click(this, new RoutedEventArgs()); e.Handled = true; return;
                 default: return;
             }
         }

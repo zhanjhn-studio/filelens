@@ -49,6 +49,8 @@ public sealed class MainViewModel : Observable
 
     public ObservableCollection<FileLocation> Places { get; } = new();
     public ObservableCollection<FileLocation> Drives { get; } = new();
+    public ObservableCollection<FileLocation> Favorites { get; } = new();
+    public ObservableCollection<FileLocation> Recent { get; } = new();
     public ObservableCollection<FileItem> Items { get; } = new();
     public ObservableCollection<FileItem> FilteredItems { get; } = new();
     public ObservableCollection<BreadcrumbItem> Breadcrumbs { get; } = new();
@@ -178,6 +180,117 @@ public sealed class MainViewModel : Observable
             if (loc.Group == "磁盘") Drives.Add(loc);
             else Places.Add(loc);
         }
+        LoadPins();
+    }
+
+    /// <summary>Public entry point so a view can refill the sidebar once it is live.</summary>
+    public void ReloadSidebar() => LoadPins();
+
+    /// <summary>Rebuilds the pinned and recent folder lists from settings.</summary>
+    private void LoadPins()
+    {
+        Favorites.Clear();
+        foreach (var path in App.Settings.Favorites.Take(12))
+        {
+            if (Directory.Exists(path))
+                Favorites.Add(new FileLocation(Path.GetFileName(path.TrimEnd('\\')) is { Length: > 0 } n ? n : path,
+                    path, "\uE734", "收藏"));
+        }
+
+        Recent.Clear();
+        foreach (var path in App.Settings.RecentFolders.Take(8))
+        {
+            if (Directory.Exists(path))
+                Recent.Add(new FileLocation(Path.GetFileName(path.TrimEnd('\\')) is { Length: > 0 } n ? n : path,
+                    path, "\uE81C", "最近"));
+        }
+
+        // The sidebar sections hide themselves while empty, so the flags that
+        // drive their visibility have to be re-raised here.
+        OnPropertyChanged(nameof(HasFavorites));
+        OnPropertyChanged(nameof(HasRecent));
+    }
+
+    public bool IsFavorite(string path) =>
+        App.Settings.Favorites.Any(p => string.Equals(p, path, StringComparison.OrdinalIgnoreCase));
+
+    public bool HasFavorites => Favorites.Count > 0;
+    public bool HasRecent => Recent.Count > 0;
+
+    public string ToggleFavorite(string? path = null)
+    {
+        var target = path ?? CurrentPath;
+        if (string.IsNullOrEmpty(target)) return "";
+        var list = App.Settings.Favorites;
+        int hit = list.FindIndex(p => string.Equals(p, target, StringComparison.OrdinalIgnoreCase));
+
+        if (hit >= 0)
+        {
+            list.RemoveAt(hit);
+            App.Settings.Save();
+            LoadPins();
+            return "已取消收藏";
+        }
+
+        list.Insert(0, target);
+        App.Settings.Save();
+        LoadPins();
+        return $"已收藏 {Path.GetFileName(target.TrimEnd('\\'))}";
+    }
+
+    private void RememberRecent(string path)
+    {
+        if (string.IsNullOrEmpty(path)) return;
+        var list = App.Settings.RecentFolders;
+        list.RemoveAll(p => string.Equals(p, path, StringComparison.OrdinalIgnoreCase));
+        list.Insert(0, path);
+        if (list.Count > 8) list.RemoveRange(8, list.Count - 8);
+        App.Settings.Save();
+        LoadPins();
+    }
+
+    /// <summary>Creates a folder inside the current directory and selects it.</summary>
+    public async Task<bool> CreateFolderAsync(string name)
+    {
+        if (string.IsNullOrWhiteSpace(name) || string.IsNullOrEmpty(CurrentPath)) return false;
+
+        foreach (var c in Path.GetInvalidFileNameChars())
+            if (name.Contains(c)) return false;
+
+        try
+        {
+            var dir = Path.Combine(CurrentPath, name.Trim());
+            if (Directory.Exists(dir) || File.Exists(dir))
+            {
+                ReportError($"“{name.Trim()}” 已经存在");
+                return false;
+            }
+            Directory.CreateDirectory(dir);
+        }
+        catch (Exception ex)
+        {
+            ReportError($"无法新建文件夹：{ex.Message}");
+            return false;
+        }
+
+        await RefreshAsync();
+        SelectedItem = Items.FirstOrDefault(i =>
+            string.Equals(i.Name, name.Trim(), StringComparison.OrdinalIgnoreCase));
+        return true;
+    }
+
+    /// <summary>Deletes the selected item through the shell (Recycle Bin by default).</summary>
+    public async Task DeleteSelectedAsync()
+    {
+        if (SelectedItem is not { } item) return;
+        if (item.IsDirectory) { ReportError("暂不支持删除文件夹"); return; }
+
+        if (!FileOperations.Delete(item.FullPath))
+        {
+            ReportError($"无法删除 {item.Name}");
+            return;
+        }
+        await RefreshAsync();
     }
 
     public async Task InitializeAsync(string? startPath = null)
@@ -230,6 +343,7 @@ public sealed class MainViewModel : Observable
         IsDetailOpen = false;
         IsLoading = false;
         Status = $"{Items.Count} 个项目";
+        RememberRecent(path);
         RaiseNavigation();
     }
 

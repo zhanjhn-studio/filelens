@@ -86,7 +86,58 @@
                 Background="Transparent">
             <ScrollViewer VerticalScrollBarVisibility="Auto">
                 <StackPanel Spacing="2">
-                    <TextBlock Text="位置" FontSize="11" FontWeight="SemiBold" Margin="10,6,0,6"
+                    <!-- Pinned folders, then recents: both sit above the fixed
+                         locations so they stay reachable however long the
+                         drive list gets. -->
+                    <StackPanel x:Name="FavoritesBlock" Spacing="2"
+                                Visibility="{x:Bind ViewModel.HasFavorites, Mode=OneWay, Converter={StaticResource BoolVis}}">
+                        <TextBlock Text="收藏" FontSize="11" FontWeight="SemiBold" Margin="10,6,0,6"
+                                   Foreground="{ThemeResource TextFillColorTertiaryBrush}" />
+                        <ItemsControl ItemsSource="{x:Bind ViewModel.Favorites, Mode=OneWay}">
+                            <ItemsControl.ItemTemplate>
+                                <DataTemplate x:DataType="models:FileLocation">
+                                    <Button Click="Location_Click" Tag="{x:Bind Path}"
+                                            HorizontalAlignment="Stretch" HorizontalContentAlignment="Left"
+                                            Height="36" Padding="10,0" Margin="0,1" CornerRadius="6"
+                                            Background="Transparent" BorderThickness="0">
+                                        <StackPanel Orientation="Horizontal" Spacing="12">
+                                            <FontIcon Glyph="{x:Bind Glyph}" FontSize="15"
+                                                      Foreground="{ThemeResource AccentTextFillColorPrimaryBrush}" />
+                                            <TextBlock Text="{x:Bind Name}" VerticalAlignment="Center"
+                                                       FontSize="13" TextTrimming="CharacterEllipsis" />
+                                        </StackPanel>
+                                    </Button>
+                                </DataTemplate>
+                            </ItemsControl.ItemTemplate>
+                        </ItemsControl>
+                        <Rectangle Height="1" Margin="10,10,10,0" Fill="{ThemeResource DividerStrokeColorDefaultBrush}" />
+                    </StackPanel>
+
+                    <StackPanel x:Name="RecentBlock" Spacing="2"
+                                Visibility="{x:Bind ViewModel.HasRecent, Mode=OneWay, Converter={StaticResource BoolVis}}">
+                        <TextBlock Text="最近打开" FontSize="11" FontWeight="SemiBold" Margin="10,14,0,6"
+                                   Foreground="{ThemeResource TextFillColorTertiaryBrush}" />
+                        <ItemsControl ItemsSource="{x:Bind ViewModel.Recent, Mode=OneWay}">
+                            <ItemsControl.ItemTemplate>
+                                <DataTemplate x:DataType="models:FileLocation">
+                                    <Button Click="Location_Click" Tag="{x:Bind Path}"
+                                            HorizontalAlignment="Stretch" HorizontalContentAlignment="Left"
+                                            Height="36" Padding="10,0" Margin="0,1" CornerRadius="6"
+                                            Background="Transparent" BorderThickness="0">
+                                        <StackPanel Orientation="Horizontal" Spacing="12">
+                                            <FontIcon Glyph="{x:Bind Glyph}" FontSize="15"
+                                                      Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                                            <TextBlock Text="{x:Bind Name}" VerticalAlignment="Center"
+                                                       FontSize="13" TextTrimming="CharacterEllipsis" />
+                                        </StackPanel>
+                                    </Button>
+                                </DataTemplate>
+                            </ItemsControl.ItemTemplate>
+                        </ItemsControl>
+                        <Rectangle Height="1" Margin="10,10,10,0" Fill="{ThemeResource DividerStrokeColorDefaultBrush}" />
+                    </StackPanel>
+
+                    <TextBlock Text="位置" FontSize="11" FontWeight="SemiBold" Margin="10,14,0,6"
                                Foreground="{ThemeResource TextFillColorTertiaryBrush}" />
                     <ItemsControl ItemsSource="{x:Bind ViewModel.Places, Mode=OneWay}">
                         <ItemsControl.ItemTemplate>
@@ -131,7 +182,6 @@
                 </StackPanel>
             </ScrollViewer>
         </Border>
-
         <Border x:Name="LeftSplitter" Grid.Column="1" Width="5" Background="Transparent"
                 PointerEntered="Splitter_PointerEntered" PointerExited="Splitter_PointerExited"
                 PointerPressed="Splitter_PointerPressed" PointerMoved="Splitter_PointerMoved"
@@ -245,18 +295,32 @@
                                 <MenuFlyoutItem Text="用默认应用打开" Click="OpenDefault_Click">
                                     <MenuFlyoutItem.Icon><FontIcon Glyph="&#xE8E5;" /></MenuFlyoutItem.Icon>
                                 </MenuFlyoutItem>
-                                <MenuFlyoutItem Text="在资源管理器中定位" Click="Reveal_Click">
-                                    <MenuFlyoutItem.Icon><FontIcon Glyph="&#xE838;" /></MenuFlyoutItem.Icon>
-                                </MenuFlyoutItem>
-                                <MenuFlyoutItem Text="复制完整路径" Click="CopyPath_Click">
-                                    <MenuFlyoutItem.Icon><FontIcon Glyph="&#xE8C8;" /></MenuFlyoutItem.Icon>
-                                </MenuFlyoutItem>
-                                <MenuFlyoutSeparator />
                                 <MenuFlyoutItem Text="单独窗口打开" Click="OpenInWindow_Click">
                                     <MenuFlyoutItem.Icon><FontIcon Glyph="&#xE8A7;" /></MenuFlyoutItem.Icon>
                                 </MenuFlyoutItem>
+                                <MenuFlyoutSeparator />
+                                <MenuFlyoutItem Text="复制文件" Click="CopyFile_Click">
+                                    <MenuFlyoutItem.Icon><FontIcon Glyph="&#xE8C8;" /></MenuFlyoutItem.Icon>
+                                </MenuFlyoutItem>
+                                <MenuFlyoutItem Text="复制完整路径" Click="CopyPath_Click" />
+                                <MenuFlyoutItem Text="重命名" Click="Rename_Click">
+                                    <MenuFlyoutItem.Icon><FontIcon Glyph="&#xE8AC;" /></MenuFlyoutItem.Icon>
+                                </MenuFlyoutItem>
+                                <MenuFlyoutItem Text="删除到回收站" Click="Delete_Click">
+                                    <MenuFlyoutItem.Icon><FontIcon Glyph="&#xE74D;" /></MenuFlyoutItem.Icon>
+                                </MenuFlyoutItem>
+                                <MenuFlyoutSeparator />
+                                <MenuFlyoutItem Text="在资源管理器中定位" Click="Reveal_Click">
+                                    <MenuFlyoutItem.Icon><FontIcon Glyph="&#xE838;" /></MenuFlyoutItem.Icon>
+                                </MenuFlyoutItem>
                                 <MenuFlyoutItem Text="在文件夹视图中定位" Click="LocateInFolder_Click">
                                     <MenuFlyoutItem.Icon><FontIcon Glyph="&#xE8B7;" /></MenuFlyoutItem.Icon>
+                                </MenuFlyoutItem>
+                                <MenuFlyoutItem Text="在此文件夹打开终端" Click="Terminal_Click">
+                                    <MenuFlyoutItem.Icon><FontIcon Glyph="&#xE756;" /></MenuFlyoutItem.Icon>
+                                </MenuFlyoutItem>
+                                <MenuFlyoutItem Text="属性" Click="Props_Click">
+                                    <MenuFlyoutItem.Icon><FontIcon Glyph="&#xE946;" /></MenuFlyoutItem.Icon>
                                 </MenuFlyoutItem>
                             </MenuFlyout>
                         </Button.Flyout>

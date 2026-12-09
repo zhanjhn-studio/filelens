@@ -115,6 +115,43 @@ public sealed partial class FileTabView : UserControl
         }
     }
 
+    private void CopyFile_Click(object sender, RoutedEventArgs e)
+    {
+        if (ViewModel.SelectedItem is not { } item) return;
+        Services.FileOperations.CopyToClipboard(item.FullPath);
+        StatusRequested?.Invoke(this, $"已复制文件 {item.Name}");
+    }
+
+    private void Rename_Click(object sender, RoutedEventArgs e)
+    {
+        if (ViewModel.SelectedItem is { } item)
+            Services.FileOperations.Rename(item.FullPath);
+    }
+
+    private void Props_Click(object sender, RoutedEventArgs e)
+    {
+        if (ViewModel.SelectedItem is { } item)
+            Services.FileOperations.Props(item.FullPath);
+    }
+
+    private async void Delete_Click(object sender, RoutedEventArgs e)
+    {
+        await ViewModel.DeleteSelectedAsync();
+    }
+
+    private void Terminal_Click(object sender, RoutedEventArgs e)
+    {
+        var folder = ViewModel.SelectedItem?.IsDirectory == true
+            ? ViewModel.SelectedItem.FullPath
+            : ViewModel.CurrentPath;
+
+        if (!string.IsNullOrEmpty(folder))
+        {
+            Services.FileOperations.OpenTerminal(folder);
+            StatusRequested?.Invoke(this, "已在终端中打开");
+        }
+    }
+
     private void OpenInWindow_Click(object sender, RoutedEventArgs e)
     {
         if (ViewModel.SelectedItem is { } item) App.OpenViewerWindow(item.FullPath);

@@ -103,6 +103,27 @@ public sealed class EqualsVisibilityConverter : IValueConverter
         throw new NotSupportedException();
 }
 
+/// <summary>Visible when a number or collection is not empty; "invert" flips it.</summary>
+public sealed class CountVisibilityConverter : IValueConverter
+{
+    public object Convert(object value, Type targetType, object parameter, string language)
+    {
+        bool invert = parameter is string p && p.Equals("invert", StringComparison.OrdinalIgnoreCase);
+        bool has = value switch
+        {
+            int i => i > 0,
+            System.Collections.ICollection c => c.Count > 0,
+            null => false,
+            _ => true,
+        };
+        if (invert) has = !has;
+        return has ? Visibility.Visible : Visibility.Collapsed;
+    }
+
+    public object ConvertBack(object value, Type targetType, object parameter, string language) =>
+        throw new NotSupportedException();
+}
+
 public sealed class ViewModeConverter : IValueConverter
 {
     public object Convert(object value, Type targetType, object parameter, string language)

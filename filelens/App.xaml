@@ -17,6 +17,7 @@
             <conv:ObjectVisibilityConverter x:Key="ObjectVis" />
             <conv:ObjectToBoolConverter x:Key="ObjectBool" />
             <conv:EqualsVisibilityConverter x:Key="EqualsVis" />
+            <conv:CountVisibilityConverter x:Key="CountVis" />
             <conv:ViewModeConverter x:Key="ViewMode" />
             <conv:ColorToBrushConverter x:Key="ColorBrush" />
             <conv:PathToImageSourceConverter x:Key="PathToImage" />

@@ -17,6 +17,12 @@ public sealed class AppSettings
     public string ViewMode { get; set; } = "List";
     public string SortMode { get; set; } = "NameAscending";
 
+    /// <summary>Folders the user pinned from the sidebar, newest first.</summary>
+    public List<string> Favorites { get; set; } = new();
+
+    /// <summary>Recently visited folders, newest first (bounded to 8).</summary>
+    public List<string> RecentFolders { get; set; } = new();
+
     [JsonIgnore]
     private static string Folder
     {

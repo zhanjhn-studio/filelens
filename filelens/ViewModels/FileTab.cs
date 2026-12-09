@@ -119,6 +119,9 @@ public sealed class FileTab : Observable, IDisposable
     {
         if (IsInitialized) return Task.CompletedTask;
         IsInitialized = true;
+        // Sidebar sections are populated from settings when the tab first
+        // loads, so the view is guaranteed to exist before they are filled.
+        ViewModel.ReloadSidebar();
         return ViewModel.InitializeAsync(path);
     }
 

@@ -19,6 +19,7 @@
         <Grid.RowDefinitions>
             <RowDefinition Height="Auto" />
             <RowDefinition Height="Auto" />
+            <RowDefinition Height="Auto" />
             <RowDefinition Height="*" />
         </Grid.RowDefinitions>
 
@@ -103,6 +104,16 @@
                     </StackPanel>
                 </Button>
 
+                <Button x:Name="NewFolderButton" Click="NewFolder_Click"
+                        ToolTipService.ToolTip="新建文件夹 (Ctrl+Shift+N)" Height="32" Width="34" Padding="0">
+                    <FontIcon Glyph="&#xE8F4;" FontSize="14" />
+                </Button>
+
+                <Button x:Name="FavoriteButton" Click="Favorite_Click"
+                        ToolTipService.ToolTip="收藏 / 取消收藏当前文件夹" Height="32" Width="34" Padding="0">
+                    <FontIcon x:Name="FavoriteIcon" Glyph="&#xE734;" FontSize="14" />
+                </Button>
+
                 <ToggleSplitButton x:Name="ViewSplitButton" Height="32" Padding="10,0"
                                    IsChecked="False" Click="ViewMode_Click"
                                    ToolTipService.ToolTip="切换列表 / 网格视图">
@@ -178,13 +189,14 @@
         </Grid>
 
         <!-- ── Error / notice bar ────────────────────────────────────── -->
-        <InfoBar x:Name="NoticeBar" Grid.Row="1" Margin="12,0,12,8" IsOpen="False"
+        <!-- Sits in its own row so it never overlaps the type chips. -->
+        <InfoBar x:Name="NoticeBar" Grid.Row="2" Margin="12,0,12,6" IsOpen="False"
                  Severity="Error" IsClosable="True"
-                 HorizontalAlignment="Stretch" VerticalAlignment="Bottom"
+                 HorizontalAlignment="Stretch" VerticalAlignment="Top"
                  Title="操作未完成" />
 
         <!-- ── Body: tab strip + per-tab content ─────────────────────── -->
-        <TabView x:Name="MainTabs" Grid.Row="2" IsAddTabButtonVisible="True"
+        <TabView x:Name="MainTabs" Grid.Row="3" IsAddTabButtonVisible="True"
                  TabWidthMode="SizeToContent" CloseButtonOverlayMode="OnPointerOver"
                  VerticalAlignment="Stretch"
                  AddTabButtonClick="MainTabs_AddTabButtonClick"
@@ -274,7 +286,7 @@
         </TeachingTip>
 
         <!-- ── Status bar ────────────────────────────────────────────── -->
-        <Grid x:Name="StatusBar" Grid.Row="2" Height="26" VerticalAlignment="Bottom" Padding="16,0"
+        <Grid x:Name="StatusBar" Grid.Row="3" Height="26" VerticalAlignment="Bottom" Padding="16,0"
               BorderThickness="0,1,0,0"
               BorderBrush="{ThemeResource DividerStrokeColorDefaultBrush}"
               Background="{ThemeResource SolidBackgroundFillColorBaseBrush}">
