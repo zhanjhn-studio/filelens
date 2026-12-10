@@ -20,6 +20,14 @@
     <EnableMsixTooling>false</EnableMsixTooling>
     <ImplicitUsings>enable</ImplicitUsings>
     <Nullable>enable</Nullable>
+    <!-- Surfaced in Explorer, and by the app's "info" switch. Keep in step with installer\FileLens.Setup.csproj. -->
+    <Version>1.1.0</Version>
+    <FileVersion>1.1.0.0</FileVersion>
+    <AssemblyVersion>1.1.0.0</AssemblyVersion>
+    <Product>FileLens 万览</Product>
+    <Company>FileLens</Company>
+    <FileDescription>FileLens 万览 - 看清每一种文件</FileDescription>
+    <Copyright>Copyright © 2026 FileLens</Copyright>
   </PropertyGroup>
 
   <ItemGroup>

@@ -22,7 +22,7 @@ internal static class Installer
 {
     internal const string AppName = "FileLens 万览";
     internal const string ProgId = "FileLens.Viewer";
-    internal const string Version = "1.0.0";
+    internal const string Version = "1.1.0";
 
     private const string UninstallKey =
         @"Software\Microsoft\Windows\CurrentVersion\Uninstall\FileLens";

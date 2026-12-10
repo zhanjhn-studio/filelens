@@ -92,6 +92,7 @@ foreach ($arch in $Architectures) {
 
     Invoke-Step "[$label] 编译应用" {
         & dotnet build $appProj -c Release -p:Platform=$platform -p:RuntimeIdentifier=$rid `
+            -p:Version=$Version -p:FileVersion="$Version.0" -p:AssemblyVersion="$Version.0" `
             -v:minimal --nologo
     }
 

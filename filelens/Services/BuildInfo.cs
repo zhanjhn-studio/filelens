@@ -1,3 +1,4 @@
+using System.Reflection;
 using System.Runtime.InteropServices;
 using System.Text;
 
@@ -72,12 +73,38 @@ internal static class BuildInfo
         _ => "unknown",
     };
 
+    /// <summary>
+    /// Product version as stamped into the assembly, so a bug report can name
+    /// the exact build without guessing from the download filename.
+    /// </summary>
+    internal static string Version
+    {
+        get
+        {
+            try
+            {
+                var asm = typeof(BuildInfo).Assembly;
+                var info = asm.GetCustomAttribute<System.Reflection.AssemblyInformationalVersionAttribute>();
+                if (!string.IsNullOrWhiteSpace(info?.InformationalVersion))
+                {
+                    // Strip any "+<commit sha>" build metadata suffix.
+                    var v = info!.InformationalVersion!;
+                    int plus = v.IndexOf('+');
+                    return plus > 0 ? v[..plus] : v;
+                }
+                return asm.GetName().Version?.ToString(3) ?? "?";
+            }
+            catch { return "?"; }
+        }
+    }
+
     /// <summary>Multi-line report used by <c>--info</c>; goes straight to stdout.</summary>
     internal static string Report()
     {
         var sb = new StringBuilder();
         sb.AppendLine("FileLens 万览 — 运行信息");
         sb.AppendLine("--------------------------------------------");
+        sb.AppendLine($"版本         : {Version}");
         sb.AppendLine($"程序架构     : {ProcessArchitecture}");
         sb.AppendLine($"本机 CPU     : {NativeArchitecture}");
         sb.AppendLine($"模拟层运行   : {(IsEmulated ? "是（建议改用 ARM64 版）" : "否")}");
