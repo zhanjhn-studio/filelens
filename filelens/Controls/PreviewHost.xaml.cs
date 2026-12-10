@@ -399,11 +399,26 @@ public sealed partial class PreviewHost : UserControl
 
         _webView = new WebView2 { MinHeight = 440 };
         grid.Children.Add(_webView);
-        _ = InitWebViewAsync(_webView, r);
+
+        var fallback = new TextBlock
+        {
+            Text = "本机没有安装 WebView2 运行时，无法显示这一页。\n" +
+                   "安装 Microsoft Edge WebView2 Runtime 后重新打开即可。",
+            TextWrapping = TextWrapping.Wrap,
+            HorizontalAlignment = HorizontalAlignment.Center,
+            VerticalAlignment = VerticalAlignment.Center,
+            TextAlignment = TextAlignment.Center,
+            FontSize = 13,
+            Foreground = Brush("TextFillColorSecondaryBrush"),
+            Visibility = Visibility.Collapsed,
+        };
+        grid.Children.Add(fallback);
+
+        _ = InitWebViewAsync(_webView, fallback, r);
         return root;
     }
 
-    private static async Task InitWebViewAsync(WebView2 view, PreviewResult r)
+    private static async Task InitWebViewAsync(WebView2 view, TextBlock fallback, PreviewResult r)
     {
         try
         {
@@ -417,8 +432,10 @@ public sealed partial class PreviewHost : UserControl
         }
         catch
         {
-            // WebView2 runtime missing: show a hint in place of the view.
+            // No WebView2 runtime on this machine (common on a fresh ARM64
+            // device): say so instead of leaving an empty pane.
             view.Visibility = Visibility.Collapsed;
+            fallback.Visibility = Visibility.Visible;
         }
     }
 

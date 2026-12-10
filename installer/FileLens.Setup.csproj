@@ -21,8 +21,11 @@
       Ship as ONE self-contained exe: the .NET runtime is bundled, and the
       payload zip is embedded as a manifest resource, so the downloader only
       needs a single file.
+      The RID is a parameter, not a constant: build\build-all.ps1 publishes
+      this project once per architecture, and each run must embed that
+      architecture's own payload.
     -->
-    <RuntimeIdentifier>win-x64</RuntimeIdentifier>
+    <RuntimeIdentifier Condition="'$(RuntimeIdentifier)' == ''">win-x64</RuntimeIdentifier>
     <SelfContained>true</SelfContained>
     <PublishSingleFile>true</PublishSingleFile>
     <IncludeNativeLibrariesForSelfExtract>true</IncludeNativeLibrariesForSelfExtract>

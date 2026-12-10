@@ -319,7 +319,7 @@ filelens/                                  # 仓库根目录
 | SDK | .NET 10 SDK（项目目标 `net10.0-windows10.0.26100.0`） |
 | IDE | Visual Studio 2026（含 **Windows App SDK** 工作负载），或纯 `dotnet` CLI |
 | 运行时 | Windows App SDK 2.7（本机已安装即可；发布时随包分发） |
-| 架构 | `x86` / `x64` / `ARM64` 均可 |
+| 架构 | `x64` / `ARM64`（`x86` 也能编译，但未提供安装包） |
 
 ### 命令行构建
 
@@ -332,13 +332,19 @@ dotnet build filelens\filelens.csproj -p:Platform=x64
 
 # Release
 dotnet build filelens\filelens.csproj -c Release -p:Platform=x64
+
+# ARM64（可在 x64 机器上交叉编译）
+dotnet build filelens\filelens.csproj -c Release -p:Platform=ARM64 -p:RuntimeIdentifier=win-arm64
 ```
 
 产物：
 
 ```text
 filelens\bin\x64\Debug\net10.0-windows10.0.26100.0\win-x64\filelens.exe
+filelens\bin\ARM64\Release\net10.0-windows10.0.26100.0\win-arm64\filelens.exe
 ```
+
+> `RuntimeIdentifier` 默认取当前进程架构，所以 x64 上 `-p:Platform=x64` 时无需再写 RID。
 
 ### 运行
 
@@ -351,6 +357,35 @@ filelens\bin\x64\Debug\net10.0-windows10.0.26100.0\win-x64\filelens.exe
 
 > ⚠️ 请直接运行 `bin\...\win-x64\` 下的 exe，不要从 `obj\` 或项目根目录启动。
 
+### 自检：`--info`
+
+不确定手上这份是哪个架构、有没有走模拟层时：
+
+```powershell
+filelens.exe --info
+```
+
+```text
+FileLens 万览 — 运行信息
+--------------------------------------------
+程序架构     : ARM64
+本机 CPU     : ARM64
+模拟层运行   : 否
+运行时版本   : .NET 10.0.15
+...
+```
+
+架构取自 `IsWow64Process2`，因此即使在 ARM64 设备上跑的是 x64 版本，也能如实报告「程序架构 x64 / 本机 CPU ARM64 / 模拟层运行 是」。不在终端里启动时，报告会写入 `%LOCALAPPDATA%\FileLens\info.txt` 并自动打开。
+
+### 关于 ARM64
+
+应用对 ARM64 是**原生**支持，不是靠模拟层：
+
+- `Platforms` 包含 `ARM64`，`RuntimeIdentifier` 默认跟随进程架构，`build-all.ps1` 会完整跑一遍 arm64 流水线
+- 现代码（`coreclr.dll`、`clrjit.dll`、`WebView2Loader.dll` 等）都是真正的 `0xAA64` ARM64 二进制（`Microsoft.WinUI.dll` 是纯 IL 程序集，两种架构下字节一致，属正常现象）
+- 缩略图解码改为按核数并行，在核数较少的 ARM64 平板 / 二合一设备上也能快速填充列表
+- 缺少 WebView2 运行时或 Windows App SDK 时给出可读提示，不留空白面板
+
 ### 在 Visual Studio 中
 
 请使用 **「filelens (Unpackaged)」** 启动配置（`launchSettings.json` 中 `commandName: Project`）。
@@ -361,21 +396,54 @@ filelens\bin\x64\Debug\net10.0-windows10.0.26100.0\win-x64\filelens.exe
 
 ## 发布与分发
 
-项目自带三个平台的发布配置（`Properties/PublishProfiles/win-{x64,x86,arm64}.pubxml`）：`SelfContained=true`、`PublishSingleFile=False`、文件系统输出。
+### 一键构建全部架构
 
 ```powershell
-dotnet publish filelens\filelens.csproj -c Release -p:Platform=x64 -p:PublishProfile=win-x64.pubxml
+.\build\build-all.ps1
 ```
 
-发布目录：
+脚本会为 **x64** 与 **ARM64** 分别产出三个文件：
 
 ```text
-filelens\bin\Release\net10.0-windows10.0.26100.0\win-x64\publish\
+dist\
+├─ FileLens-万览-1.0.0-win-x64\                    # 便携版目录（解压即用）
+├─ FileLens-万览-1.0.0-win-x64.zip                 # 便携版压缩包
+├─ FileLens-万览-1.0.0-win-x64-安装程序.exe         # 单文件安装包
+├─ FileLens-万览-1.0.0-win-arm64\                  # 同上，ARM64 原生版
+├─ FileLens-万览-1.0.0-win-arm64.zip
+└─ FileLens-万览-1.0.0-win-arm64-安装程序.exe
 ```
 
-分发时把整个 `publish\` 文件夹打包即可，**不要只单独拷贝 `filelens.exe`** —— 同目录下的 WinAppSDK 运行时 DLL 与 `Assets/` 资源必须一起分发。
+只构建某一个架构、或跳过安装包：
 
-正式上架 Microsoft Store 或需要系统级文件关联时，把 `WindowsPackageType` 改回默认（MSIX）并使用「filelens (Package)」配置打包签名。
+```powershell
+.\build\build-all.ps1 -Architectures arm64
+.\build\build-all.ps1 -SkipInstaller
+```
+
+### 两个必须注意的坑
+
+**1. 从 `bin\` 打包，不要从 `publish\` 打包。**
+本项目是免打包应用，运行时需要 `filelens.pri` 与编译后的 `*.xbf`。`dotnet publish` 不会带上这些文件，用它打包出来的程序会在 `MainWindow` 构造函数里抛 `XamlParseException` 直接闪退。脚本因此固定从 Release **build** 输出目录打包，并对这几个文件做存在性校验。
+
+**2. 每个架构必须单独编译、单独打包。**
+`coreclr.dll`、`clrjit.dll`、`WebView2Loader.dll`、`Microsoft.DiaSymReader.Native.*.dll` 等都是原生二进制，架构不同内容就不同。**不能**用一个架构的产物冒充另一个，否则装上去必然启动失败。脚本对两个架构各跑一遍完整流水线。
+
+### 单文件安装程序
+
+`installer/` 是一个 WinForms 项目：把上面生成的 `payload.zip` 作为清单资源嵌进去，再 `PublishSingleFile` 打成**一个** exe（自带 .NET 运行时，无需联网、无需额外下载）。
+
+用户双击后：检测到未安装 → 显示安装界面（可选目录，默认 `%LOCALAPPDATA%\Programs\FileLens`，需管理员权限的目录会提示）；检测到已安装 → 切换为维护模式（打开 / 修复重装 / 卸载）。
+
+关于架构，安装程序会做三件事：
+
+- 用 `IsWow64Process2` 读取**真实** CPU 架构（不是被模拟层改写过的值），并在界面上显示 `安装包 x64 · 本机 x64`
+- 检测 Windows App SDK 运行时是否已按本包架构注册；缺失时给出下载入口，而不是让用户装完打不开
+- 安装前清理旧目录里**另一架构**的原生运行时文件，避免 x64 与 ARM64 文件混在一起；若检测到是跨架构替换，会先向用户确认
+
+> 在 ARM64 设备上请使用 `win-arm64` 的安装包。x64 包也能跑，但会经由模拟层，预览解码会明显更慢。安装完成后可用 `filelens.exe --info` 查看当前运行架构与是否走模拟。
+
+**Windows App SDK 运行时是必需项**：本应用是免打包应用，启动时从机器级运行时解析 WinUI。用户机器上若没有对应架构的运行时，安装程序会提示下载，应用本身在缺少 WebView2 时也会给出可读提示而非空白窗口。
 
 ---
 
@@ -442,7 +510,7 @@ filelens\bin\Release\net10.0-windows10.0.26100.0\win-x64\publish\
 | 压缩 | `System.IO.Compression` + `System.Formats.Tar` + 系统 `tar.exe`（RAR / 7Z / BZ2 / XZ） |
 | 数据库 | 系统 `winsqlite3.dll` P/Invoke 只读绑定 |
 | 序列化 / 解析 | `System.Text.Json`、`System.Xml.Linq` |
-| 部署 | 免打包（`WindowsPackageType=None`）+ 可选 MSIX、三平台发布配置 |
+| 部署 | 免打包（`WindowsPackageType=None`）；`build\build-all.ps1` 一键产出 x64 / ARM64 便携版 + 单文件离线安装程序 |
 | 第三方 NuGet | **仅** `Microsoft.WindowsAppSDK` / `Microsoft.Windows.SDK.BuildTools` 官方包 |
 
 ---

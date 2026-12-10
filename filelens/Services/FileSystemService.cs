@@ -110,8 +110,16 @@ public sealed class FileSystemService
             if (item.IsDirectory)
             {
                 var di = new DirectoryInfo(item.FullPath);
-                rows.Add(new("子文件夹", di.EnumerateDirectories().Count().ToString()));
-                rows.Add(new("文件数", di.EnumerateFiles().Count().ToString()));
+                // One enumeration, not two: on a network share or a large
+                // folder each pass costs a full round trip.
+                int folders = 0, files = 0;
+                foreach (var entry in di.EnumerateFileSystemInfos())
+                {
+                    if (entry is DirectoryInfo) folders++;
+                    else files++;
+                }
+                rows.Add(new("子文件夹", folders.ToString()));
+                rows.Add(new("文件数", files.ToString()));
             }
             else
             {

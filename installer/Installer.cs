@@ -8,7 +8,11 @@ using System.Text;
 namespace FileLens.Setup;
 
 /// <summary>Where an existing installation was found.</summary>
-internal sealed record InstallInfo(string Directory, string Version, bool PerUser);
+/// <param name="Directory">Install folder.</param>
+/// <param name="Version">Version recorded in the uninstall entry, or "?" when unknown.</param>
+/// <param name="PerUser">True when the uninstall entry lives under HKCU.</param>
+/// <param name="Arch">Architecture of the installed filelens.exe.</param>
+internal sealed record InstallInfo(string Directory, string Version, bool PerUser, Arch Arch);
 
 /// <summary>
 /// Install / repair / uninstall logic. Kept free of UI so the window only has
@@ -22,6 +26,66 @@ internal static class Installer
 
     private const string UninstallKey =
         @"Software\Microsoft\Windows\CurrentVersion\Uninstall\FileLens";
+
+    /// <summary>
+    /// Windows App SDK runtime major version the app is built against. The app
+    /// is unpackaged, so it resolves WinUI from this machine-wide runtime at
+    /// startup and will not launch without it.
+    /// </summary>
+    private const string WinAppSdkMajor = "2";
+
+    /// <summary>Where the user can fetch a missing runtime themselves.</summary>
+    internal const string WinAppSdkDownloadUrl =
+        "https://aka.ms/windowsappsdk/2.7/latest/windowsappruntimeinstall";
+
+    /// <summary>
+    /// Architecture the embedded payload was built for. build-all.ps1 only ever
+    /// embeds the matching zip, and the installer is compiled for that same
+    /// architecture, so the process architecture is the payload architecture.
+    /// </summary>
+    internal static Arch PayloadArch => Architecture.Self;
+
+    /// <summary>
+    /// True when a Windows App SDK runtime for the payload's architecture is
+    /// registered. Read straight from the package registry (no PowerShell, so it
+    /// works on every SKU incl. Windows on ARM).
+    /// </summary>
+    /// <remarks>
+    /// Package full names follow
+    /// <c>Microsoft.WindowsAppRuntime.&lt;Major&gt;_&lt;ver&gt;_&lt;arch&gt;__8wekyb3d8bbwe</c>,
+    /// where arch is "x64" or "arm64". Microsoft's deployment guidance is that
+    /// an arm64 device carries Fwk=[x86, x64, arm64], so matching the payload's
+    /// own architecture is the correct test: a native ARM64 app cannot use an
+    /// x64 framework package.
+    /// </remarks>
+    internal static bool HasWinAppRuntime()
+    {
+        var archTag = PayloadArch == Arch.Arm64 ? "arm64" : "x64";
+        const string packagesRoot =
+            @"Software\Classes\Local Settings\Software\Microsoft\Windows\CurrentVersion\AppModel\Repository\Packages";
+
+        foreach (var hive in new[] { Registry.CurrentUser, Registry.LocalMachine })
+        {
+            try
+            {
+                using var key = hive.OpenSubKey(packagesRoot);
+                if (key is null) continue;
+
+                foreach (var name in key.GetSubKeyNames())
+                {
+                    // Framework package for our major version, e.g.
+                    // Microsoft.WindowsAppRuntime.2_2.7.0.0_arm64__8weky...
+                    if (!name.StartsWith($"Microsoft.WindowsAppRuntime.{WinAppSdkMajor}_", StringComparison.OrdinalIgnoreCase))
+                        continue;
+                    if (!name.Contains($"_{archTag}_", StringComparison.OrdinalIgnoreCase))
+                        continue;
+                    return true;
+                }
+            }
+            catch { }
+        }
+        return false;
+    }
 
     /// <summary>Default target when the user has not picked a folder yet.</summary>
     internal static string DefaultDirectory => Path.Combine(
@@ -43,7 +107,7 @@ internal static class Installer
                 if (key?.GetValue("InstallLocation") is string dir &&
                     !string.IsNullOrWhiteSpace(dir) && File.Exists(Path.Combine(dir, "filelens.exe")))
                 {
-                    return new InstallInfo(dir,
+                    return Describe(dir,
                         key.GetValue("DisplayVersion") as string ?? "?",
                         root == Registry.CurrentUser);
                 }
@@ -55,10 +119,14 @@ internal static class Installer
         foreach (var dir in new[] { DefaultDirectory, PortableViewerFolder() })
         {
             if (dir is not null && File.Exists(Path.Combine(dir, "filelens.exe")))
-                return new InstallInfo(dir, "?", true);
+                return Describe(dir, "?", true);
         }
         return null;
     }
+
+    private static InstallInfo Describe(string dir, string version, bool perUser) =>
+        new(dir, version, perUser,
+            Architecture.OfExecutable(Path.Combine(dir, "filelens.exe")));
 
     private static string? PortableViewerFolder() => null;
 
@@ -89,6 +157,10 @@ internal static class Installer
         progress.Report((0, "准备安装目录…"));
         Directory.CreateDirectory(targetDir);
 
+        // Guard against a folder left behind by the other architecture: the
+        // native runtime files would be mixed and the app would fail to start.
+        RemoveForeignArchitecture(targetDir);
+
         progress.Report((5, "正在解压文件…"));
         ExtractPayload(targetDir, progress);
 
@@ -102,6 +174,31 @@ internal static class Installer
         try { FileAssociation.Register(targetDir); } catch { }
 
         progress.Report((100, "安装完成"));
+    }
+
+    /// <summary>
+    /// Deletes architecture-specific runtime files left by a build of the other
+    /// architecture. Payload extraction overwrites what it ships, so anything
+    /// native here that the new payload does not contain is stale and toxic.
+    /// </summary>
+    private static void RemoveForeignArchitecture(string targetDir)
+    {
+        string[] NativePatterns =
+        {
+            "coreclr.dll", "clrjit.dll", "clrgc.dll", "clrgcexp.dll", "clretwrc.dll",
+            "hostfxr.dll", "hostpolicy.dll", "createdump.exe", "filelens.exe",
+            "mscordaccore*.dll", "mscordbi.dll", "Microsoft.DiaSymReader.Native.*.dll",
+            "msquic.dll", "System.IO.Compression.Native.dll", "WebView2Loader.dll",
+            "Microsoft.WindowsAppRuntime.Bootstrap.dll",
+        };
+
+        foreach (var pattern in NativePatterns)
+        {
+            foreach (var file in Directory.EnumerateFiles(targetDir, pattern, SearchOption.TopDirectoryOnly))
+            {
+                try { File.SetAttributes(file, FileAttributes.Normal); File.Delete(file); } catch { }
+            }
+        }
     }
 
     private static void ExtractPayload(string targetDir, IProgress<(int, string)> progress)

@@ -11,7 +11,7 @@ namespace FileLens.Setup;
 internal sealed class SetupForm : Form
 {
     private const int ClientWidth = 760;
-    private const int ClientHeight = 470;
+    private const int ClientHeight = 520;
 
     private readonly InstallInfo? _existing;
 
@@ -31,6 +31,8 @@ internal sealed class SetupForm : Form
 
     private readonly ProgressBar _progress = new();
     private readonly Label _status = new();
+    private readonly Label _archLabel = new();
+    private readonly LinkLabel _runtimeButton = new();
     private bool _busy;
 
     internal SetupForm()
@@ -142,6 +144,16 @@ internal sealed class SetupForm : Form
         Controls.Add(cancel);
         CancelButton = cancel;
 
+        // Only shown when the Windows App SDK runtime is missing.
+        _runtimeButton.Text = "缺少 Windows App SDK 运行时，点此下载";
+        _runtimeButton.AutoSize = true;
+        _runtimeButton.Location = new Point(38, y + 52);
+        _runtimeButton.Font = new Font("Microsoft YaHei UI", 9f);
+        _runtimeButton.LinkColor = Color.FromArgb(0x2B, 0x6C, 0xB0);
+        _runtimeButton.Visible = false;
+        _runtimeButton.LinkClicked += (_, _) => OpenRuntimeDownload();
+        Controls.Add(_runtimeButton);
+
         _progress.Location = new Point(38, y + 100);
         _progress.Width = 678;
         _progress.Height = 6;
@@ -153,6 +165,12 @@ internal sealed class SetupForm : Form
         _status.ForeColor = Color.FromArgb(0x66, 0x66, 0x66);
         _status.Font = new Font("Microsoft YaHei UI", 9f);
         Controls.Add(_status);
+
+        _archLabel.Location = new Point(38, y + 134);
+        _archLabel.AutoSize = true;
+        _archLabel.Font = new Font("Microsoft YaHei UI", 8.5f);
+        _archLabel.ForeColor = Color.FromArgb(0x8A, 0x93, 0x9C);
+        Controls.Add(_archLabel);
     }
 
     private static void StylePrimary(Button b)
@@ -189,6 +207,8 @@ internal sealed class SetupForm : Form
     private void ApplyState()
     {
         bool installed = _existing is not null;
+        var payload = Installer.PayloadArch;
+        var os = Architecture.Os;
 
         _installButton.Text = installed ? "重新下载并安装" : "安装";
         _installButton.Visible = true;
@@ -208,6 +228,29 @@ internal sealed class SetupForm : Form
         _status.Text = installed
             ? "检测到本机已安装 FileLens。选择「打开」启动，或「修复重装」覆盖安装。"
             : "点击「安装」将 FileLens 解压到上面选择的目录。";
+
+        _archLabel.Text =
+            $"安装包 {payload.ToText()} · 本机 {os.ToText()}" +
+            (installed && _existing!.Arch != Arch.Unknown ? $" · 已安装版本 {_existing.Arch.ToText()}" : "");
+
+        // The installer cannot be stopped from running under emulation, so it
+        // says plainly what the user is getting and points at the native one.
+        if (Architecture.RunsEmulated(payload))
+        {
+            _archLabel.ForeColor = Color.FromArgb(0xB4, 0x6A, 0x00);
+            _archLabel.Text += "（x64 版将由模拟层运行，建议改用 ARM64 版安装包）";
+        }
+        else
+        {
+            _archLabel.ForeColor = installed && _existing!.Arch != Arch.Unknown &&
+                                   _existing.Arch != payload
+                ? Color.FromArgb(0xB4, 0x6A, 0x00)
+                : Color.FromArgb(0x8A, 0x93, 0x9C);
+        }
+
+        // Without the Windows App SDK runtime the app installs but cannot start,
+        // so offer the download up front rather than letting it fail silently.
+        _runtimeButton.Visible = !Installer.HasWinAppRuntime();
     }
 
     // ── Actions ─────────────────────────────────────────────────────
@@ -248,6 +291,24 @@ internal sealed class SetupForm : Form
             MessageBox.Show(this,
                 "即将安装到需要管理员权限的位置，稍后会弹出一次确认框。",
                 Installer.AppName, MessageBoxButtons.OK, MessageBoxIcon.Information);
+
+        // Installing an x64 build over a native ARM64 one (or the reverse)
+        // leaves a folder whose runtime files no longer match. The installer
+        // cleans them out, but the user should still know why it is offering
+        // to replace what is there.
+        var prior = _existing;
+        var replacement = prior is not null && prior.Arch != Arch.Unknown &&
+                          prior.Arch != Installer.PayloadArch &&
+                          string.Equals(Path.GetFullPath(prior.Directory), target,
+                              StringComparison.OrdinalIgnoreCase);
+        if (replacement)
+        {
+            var go = MessageBox.Show(this,
+                $"本机已安装 {prior!.Arch.ToText()} 版本，现在将替换为 " +
+                $"{Installer.PayloadArch.ToText()} 版本。\n收藏夹和设置会保留。\n\n继续吗？",
+                "更换架构", MessageBoxButtons.YesNo, MessageBoxIcon.Question);
+            if (go != DialogResult.Yes) return;
+        }
 
         _busy = true;
         SetButtonsEnabled(false);
@@ -341,6 +402,31 @@ internal sealed class SetupForm : Form
         _uninstallButton.Enabled = enabled;
         _pathBox.Enabled = enabled;
         _browseButton.Enabled = enabled;
+        _runtimeButton.Enabled = enabled;
+    }
+
+    /// <summary>
+    /// Opens the Windows App SDK runtime download. The app is unpackaged, so it
+    /// needs this machine-wide runtime (matching the payload's architecture) to
+    /// start; the download page serves the correct build for the device.
+    /// </summary>
+    private void OpenRuntimeDownload()
+    {
+        var answer = MessageBox.Show(this,
+            "FileLens 需要「Windows App SDK 运行时」才能启动。\n\n" +
+            "是否现在打开下载页面？安装完运行时后回到这里点「安装」即可。",
+            Installer.AppName, MessageBoxButtons.YesNo, MessageBoxIcon.Information);
+        if (answer != DialogResult.Yes) return;
+
+        try
+        {
+            Process.Start(new ProcessStartInfo(Installer.WinAppSdkDownloadUrl) { UseShellExecute = true });
+        }
+        catch (Exception ex)
+        {
+            MessageBox.Show(this, "无法打开浏览器：" + ex.Message, Installer.AppName,
+                MessageBoxButtons.OK, MessageBoxIcon.Error);
+        }
     }
 }
 

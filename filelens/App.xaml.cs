@@ -49,7 +49,17 @@ public partial class App : Application
 
     protected override void OnLaunched(Microsoft.UI.Xaml.LaunchActivatedEventArgs args)
     {
-        StartPath = ParseStartPath(Environment.GetCommandLineArgs());
+        // "--info" answers "is this the native build on this machine?" without
+        // opening a window, which is how an ARM64 deployment gets verified.
+        var argv = Environment.GetCommandLineArgs();
+        if (argv.Skip(1).Any(a => a.Equals("--info", StringComparison.OrdinalIgnoreCase)))
+        {
+            RunInfoReport();
+            Exit();
+            return;
+        }
+
+        StartPath = ParseStartPath(argv);
         StartIsFile = StartPath is not null && File.Exists(StartPath);
 
         // Opening a single file (default handler, "Open with", shortcut drop)
@@ -106,6 +116,58 @@ public partial class App : Application
             System.Diagnostics.Process.Start(psi);
         }
         catch { }
+    }
+
+    /// <summary>
+    /// Prints the build report for <c>--info</c>. The app is a WinExe with no
+    /// console of its own: when started from a terminal the console is attached
+    /// so the text lands there, otherwise it goes to the crash log folder and
+    /// the file is revealed, so the information is never simply lost.
+    /// </summary>
+    private static void RunInfoReport()
+    {
+        var report = Services.BuildInfo.Report();
+        string? path = null;
+
+        try
+        {
+            if (NativeMethods.AttachConsole(NativeMethods.ATTACH_PARENT_PROCESS))
+            {
+                Console.Out.Write(report);
+                Console.Out.Flush();
+                return;
+            }
+        }
+        catch { }
+
+        try
+        {
+            var dir = Path.Combine(
+                Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "FileLens");
+            Directory.CreateDirectory(dir);
+            path = Path.Combine(dir, "info.txt");
+            File.WriteAllText(path, report);
+        }
+        catch { }
+
+        try
+        {
+            System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo
+            {
+                FileName = path ?? "notepad.exe",
+                UseShellExecute = true,
+            });
+        }
+        catch { }
+    }
+
+    private static class NativeMethods
+    {
+        internal const int ATTACH_PARENT_PROCESS = -1;
+
+        [System.Runtime.InteropServices.DllImport("kernel32.dll", SetLastError = true)]
+        [return: System.Runtime.InteropServices.MarshalAs(System.Runtime.InteropServices.UnmanagedType.Bool)]
+        internal static extern bool AttachConsole(int processId);
     }
 
     internal static string? ParseStartPath(string[] argv)

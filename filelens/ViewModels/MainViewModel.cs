@@ -1,6 +1,7 @@
 using System.Collections.ObjectModel;
 using System.Diagnostics;
 using System.IO;
+using Microsoft.UI.Dispatching;
 using Microsoft.UI.Xaml;
 using filelens.Models;
 using filelens.Services;
@@ -36,6 +37,7 @@ public sealed class MainViewModel : Observable
     private readonly PreviewService _preview = new();
     private readonly List<string> _history = new();
     private int _historyIndex = -1;
+    private readonly DispatcherQueue _dispatcher = DispatcherQueue.GetForCurrentThread();
     private CancellationTokenSource? _loadCts;
     private CancellationTokenSource? _previewCts;
 
@@ -351,33 +353,65 @@ public sealed class MainViewModel : Observable
     }
 
     /// <summary>
-    /// Fills image thumbnails after the listing is already on screen. Bounded
-    /// so a folder with thousands of photos cannot stall the UI thread.
+    /// Fills image thumbnails after the listing is already on screen.
     /// </summary>
+    /// <remarks>
+    /// BitmapImage is a XAML object with thread affinity, so decoding must stay
+    /// on the UI thread. What is moved off it is the slow part: reading each
+    /// file into memory over an async WinRT call. The reads run in parallel
+    /// (bounded by core count, which matters on an ARM64 tablet) and only the
+    /// cheap decode of already-loaded bytes happens on the UI thread.
+    /// </remarks>
     private async Task LoadThumbnailsAsync()
     {
         var cancellation = _loadCts?.Token ?? CancellationToken.None;
 
+        var pending = new List<FileItem>();
         foreach (var item in Items)
         {
-            if (cancellation.IsCancellationRequested) return;
             if (item.IsDirectory || item.HasThumbnail || item.ThumbnailRequested) continue;
             if (!ThumbnailService.CanThumbnail(item.FullPath)) continue;
-
             item.ThumbnailRequested = true;
-            try
-            {
-                var thumb = await ThumbnailService.LoadAsync(item.FullPath);
-                if (cancellation.IsCancellationRequested) return;
-                if (thumb is not null) item.Thumbnail = thumb;
-            }
-            catch (Exception)
-            {
-                // A single unreadable image must not abort the whole batch.
-            }
+            pending.Add(item);
+        }
 
-            // Yield between decodes to keep scrolling responsive.
-            await Task.Delay(1);
+        if (pending.Count == 0) return;
+
+        try
+        {
+            await Parallel.ForEachAsync(
+                pending,
+                new ParallelOptions
+                {
+                    CancellationToken = cancellation,
+                    MaxDegreeOfParallelism = Math.Clamp(Environment.ProcessorCount, 1, 8),
+                },
+                async (item, token) =>
+                {
+                    try
+                    {
+                        // Off the UI thread: open and read the bytes.
+                        var bytes = await Task.Run(
+                            () => ThumbnailService.ReadBytesAsync(item.FullPath), token);
+
+                        if (token.IsCancellationRequested || bytes is null) return;
+
+                        // On the UI thread: turn bytes into a BitmapImage.
+                        _dispatcher.TryEnqueue(() =>
+                        {
+                            if (cancellation.IsCancellationRequested) return;
+                            item.Thumbnail = ThumbnailService.Decode(bytes);
+                        });
+                    }
+                    catch (Exception)
+                    {
+                        // A single unreadable image must not abort the whole batch.
+                    }
+                });
+        }
+        catch (OperationCanceledException)
+        {
+            // Navigating away: the next listing starts its own pass.
         }
     }
 

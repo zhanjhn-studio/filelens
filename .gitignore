@@ -2,7 +2,8 @@
 __pycache__/
 *.pyc
 
-build/
+# Build script lives in build/; only its scratch output is ignored.
+build/out/
 dist/
 *.spec.bak
 
